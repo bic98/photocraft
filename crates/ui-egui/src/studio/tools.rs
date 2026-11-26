@@ -62,8 +62,8 @@ pub const TOOLS: &[Tool] = &[
     read(
         "capture-view",
         "view",
-        "A PNG of the document: the part the window shows, or the whole document.",
-        &[("mode", "string", "`current` (default) or `whole`."), ("longEdgePx", "integer", "Long edge in pixels, 256 to 8192 (default 2560). The picture is never larger than the document.")],
+        "A PNG of the document: the part the window shows, the whole document, or what is selected alone.",
+        &[("mode", "string", "`current` (default), `whole`, or `selection`: the area a pixel selection encloses, else the selected layers alone, cropped to their pixels."), ("longEdgePx", "integer", "Long edge in pixels, 256 to 8192 (default 2560). The picture is never larger than the document.")],
     ),
     change(
         "run-command",
@@ -456,19 +456,58 @@ fn visible_rect(app: &PhotocraftApp, bounds: photocraft_geom::Rect) -> Option<ph
     (!shown.is_empty()).then_some(shown)
 }
 
+/// What `capture-view` draws for `"mode": "selection"`: the document to draw and the part of it.
+///
+/// A pixel selection is an area of the picture: the document as it shows, inside the selection's
+/// bounding box. Without one, the selected layers are drawn alone (shown, unclipped, with their
+/// effects), cropped to where they can draw.
+fn selected_part(state: &photocraft_engine::DocState) -> Result<(std::sync::Arc<photocraft_doc::Document>, photocraft_geom::Rect), String> {
+    let document = &state.doc;
+    let bounds = document.bounds();
+    if let Some(selection) = &document.selection {
+        let area = selection.content_bounds().intersect(&bounds);
+        return if area.is_empty() { Err("NOTHING_SELECTED: the selection in PAULGA Photo is off the canvas".into()) } else { Ok((document.clone(), area)) };
+    }
+    let layers: Vec<photocraft_doc::Layer> = photocraft_engine::layer_multi_cmds::top_level(document, state.selected_layers())
+        .into_iter()
+        .filter_map(|id| document.layer(id))
+        .map(|layer| {
+            let mut alone = layer.clone();
+            alone.visible = true;
+            alone.clipped = false;
+            alone
+        })
+        .collect();
+    if layers.is_empty() {
+        return Err("NOTHING_SELECTED: nothing is selected in PAULGA Photo".into());
+    }
+    // A layer that may draw anywhere (a Background, a fill layer) covers the canvas.
+    let area = layers.iter().map(|layer| photocraft_compose::composite_bounds(layer, bounds).unwrap_or(bounds).intersect(&bounds)).fold(photocraft_geom::Rect::EMPTY, |a, b| a.union(&b));
+    if area.is_empty() {
+        return Err("NOTHING_SELECTED: the selected layers in PAULGA Photo have nothing on the canvas".into());
+    }
+    let mut alone = photocraft_doc::Document::clone(document);
+    alone.layers = layers.into();
+    Ok((std::sync::Arc::new(alone), area))
+}
+
 fn capture(app: &mut PhotocraftApp, p: &Value) -> Result<Value, String> {
-    let whole = match p.get("mode").and_then(Value::as_str).unwrap_or("current") {
-        "current" => false,
-        "whole" => true,
-        other => return Err(format!("capture-view mode must be `current` or `whole`, not `{other}`")),
+    let mode = match p.get("mode").and_then(Value::as_str).unwrap_or("current") {
+        mode @ ("current" | "whole" | "selection") => mode,
+        other => return Err(format!("capture-view mode must be `current`, `whole` or `selection`, not `{other}`")),
     };
     let long_edge = p.get("longEdgePx").and_then(Value::as_f64).unwrap_or(DEFAULT_LONG_EDGE).clamp(*LONG_EDGE.start(), *LONG_EDGE.end());
     let state = app.session.active().ok_or("NO_DOCUMENT: no document is open in PAULGA Photo")?;
-    let document = state.doc.clone();
-    let bounds = document.bounds();
-    // `current` is the part of the document the window shows, unturned; the whole document when
-    // the window shows all of it or has not drawn it yet.
-    let area = if whole { None } else { visible_rect(app, bounds) }.filter(|area| *area != bounds);
+    let bounds = state.doc.bounds();
+    let (document, area) = if mode == "selection" {
+        let (document, area) = selected_part(state)?;
+        (document, Some(area))
+    } else {
+        // `current` is the part of the document the window shows, unturned; the whole document when
+        // the window shows all of it or has not drawn it yet.
+        let area = if mode == "whole" { None } else { visible_rect(app, bounds) }.filter(|area| *area != bounds);
+        (state.doc.clone(), area)
+    };
     let source = area.unwrap_or(bounds);
     let scale = (long_edge / f64::from(source.width().max(source.height()).max(1))).min(1.0);
     let size = |side: u32| ((f64::from(side) * scale).round() as u32).max(1);
@@ -477,15 +516,21 @@ fn capture(app: &mut PhotocraftApp, p: &Value) -> Result<Value, String> {
     let encoded = photocraft_codecs::Image::from_u8(width, height, photocraft_codecs::ChannelLayout::Rgba, image.pixels)
         .and_then(|image| photocraft_codecs::encode(&image, photocraft_codecs::Format::Png, &Default::default()))
         .map_err(|e| format!("CAPTURE_FAILED: {e}"))?;
-    Ok(json!({
+    let mut shot = json!({
         "image": base64::engine::general_purpose::STANDARD.encode(&encoded),
         "mimeType": "image/png",
         "width": width,
         "height": height,
-        "mode": if area.is_some() { "current" } else { "whole" },
+        "mode": if mode == "selection" { mode } else if area.is_some() { "current" } else { "whole" },
         "sourceRect": [source.x0, source.y0, source.width(), source.height()],
         "documentSize": [bounds.width(), bounds.height()],
-    }))
+    });
+    if mode == "selection" {
+        // Where the picture came from, in document pixels, for Studio to send its result back to.
+        shot["region"] = json!([source.x0, source.y0, source.width(), source.height()]);
+        shot["scale"] = json!(f64::from(width) / f64::from(source.width().max(1)));
+    }
+    Ok(shot)
 }
 
 fn run_command(app: &mut PhotocraftApp, p: &Value) -> Result<Value, String> {
@@ -737,5 +782,87 @@ mod tests {
         assert!(shot["height"].as_u64().unwrap() < 256);
         assert_eq!(shot["mode"], "whole", "no window has drawn the document, so the whole of it is shown");
         assert!(tool(&mut large, "capture-view", json!({ "mode": "sideways" })).is_err());
+    }
+    /// A new layer filled with `contents` inside `[x, y, width, height]`, left selected with no
+    /// pixel selection.
+    fn filled_layer(app: &mut PhotocraftApp, contents: &str, [x, y, width, height]: [i32; 4]) -> photocraft_doc::LayerId {
+        let layer = app.run("layer.new.layer", json!({})).unwrap()["layer"].as_u64().unwrap();
+        app.run("select.rect", json!({ "x": x, "y": y, "width": width, "height": height })).unwrap();
+        app.run("edit.fill", json!({ "contents": contents })).unwrap();
+        app.run("select.deselect", json!({})).unwrap();
+        photocraft_doc::LayerId(layer)
+    }
+
+    /// Where the active layer's pixels are, as `[x, y, width, height]`.
+    fn active_box(app: &PhotocraftApp) -> [i32; 4] {
+        let state = app.session.active().unwrap();
+        let layer = state.doc.layer(state.active_layer.unwrap()).unwrap();
+        let b = photocraft_compose::layer_bounds(layer, state.doc.bounds());
+        [b.x0, b.y0, b.width() as i32, b.height() as i32]
+    }
+
+    #[test]
+    fn a_capture_of_the_selection_is_the_selected_area_or_the_selected_layers_alone() {
+        let mut app = app();
+        // The selected layer alone, cropped to its pixels: neither the Background under it nor
+        // the layer over it is in the picture.
+        let layer = filled_layer(&mut app, "black", [4, 6, 20, 10]);
+        let alone = tool(&mut app, "capture-view", json!({ "mode": "selection" })).unwrap();
+        assert_eq!((alone["mode"].clone(), alone["region"].clone(), alone["scale"].clone()), (json!("selection"), json!([4, 6, 20, 10]), json!(1.0)));
+        assert_eq!((alone["width"].clone(), alone["height"].clone()), (json!(20), json!(10)));
+        assert!(alone.get("viewState").is_none());
+        filled_layer(&mut app, "white", [0, 0, 64, 32]);
+        photocraft_engine::layer_multi_cmds::set_selection(&mut app.session, vec![layer], Some(layer), Some(layer)).unwrap();
+        let under = tool(&mut app, "capture-view", json!({ "mode": "selection" })).unwrap();
+        assert_eq!(under["region"], json!([4, 6, 20, 10]));
+        assert_eq!(under["image"], alone["image"], "the white layer over it is not drawn");
+        // A pixel selection is an area of the picture as it shows.
+        app.run("select.rect", json!({ "x": 2, "y": 2, "width": 10, "height": 5 })).unwrap();
+        let area = tool(&mut app, "capture-view", json!({ "mode": "selection" })).unwrap();
+        assert_eq!((area["region"].clone(), area["width"].clone(), area["height"].clone()), (json!([2, 2, 10, 5]), json!(10), json!(5)));
+        let whole = tool(&mut app, "capture-view", json!({ "mode": "whole" })).unwrap();
+        assert!(whole.get("region").is_none(), "the other modes answer as before");
+        // A selected layer with nothing on it is nothing selected, which Studio reads by its code.
+        app.run("select.deselect", json!({})).unwrap();
+        app.run("layer.new.layer", json!({})).unwrap();
+        assert!(tool(&mut app, "capture-view", json!({ "mode": "selection" })).unwrap_err().starts_with("NOTHING_SELECTED: "));
+        assert!(tool(&mut app, "capture-view", json!({ "mode": "sideways" })).unwrap_err().contains("`current`, `whole` or `selection`"));
+    }
+
+    #[test]
+    fn a_picture_with_a_placement_goes_back_where_it_was_captured() {
+        let mut app = app();
+        app.run("select.rect", json!({ "x": 2, "y": 2, "width": 10, "height": 5 })).unwrap();
+        let shot = tool(&mut app, "capture-view", json!({ "mode": "selection" })).unwrap();
+        app.run("select.deselect", json!({})).unwrap();
+        let bundle = |placement: Option<Value>| {
+            let mut mesh = json!({ "id": "mesh_render_image", "material": { "textureDataUrl": format!("data:image/png;base64,{}", shot["image"].as_str().unwrap()) } });
+            if let Some(placement) = placement {
+                mesh["placement"] = placement;
+            }
+            json!({ "bundle": { "meshes": [mesh] } })
+        };
+        let before = layer_count(&mut app);
+        tool(&mut app, "import-mesh-bundle", bundle(Some(json!({ "region": shot["region"] })))).unwrap();
+        assert_eq!(layer_count(&mut app), before + 1);
+        assert_eq!(active_box(&app), [2, 2, 10, 5], "over the region it was captured from");
+        // One undo step, as any import.
+        tool(&mut app, "undo", json!({})).unwrap();
+        assert_eq!(layer_count(&mut app), before);
+        // A larger region of the same proportions is covered too.
+        tool(&mut app, "import-mesh-bundle", bundle(Some(json!({ "region": [4, 4, 20, 10] })))).unwrap();
+        assert_eq!(active_box(&app), [4, 4, 20, 10]);
+        // Without a placement the picture lands as Place puts it: its own size, on the canvas's centre.
+        tool(&mut app, "import-mesh-bundle", bundle(None)).unwrap();
+        let own = active_box(&app);
+        assert_eq!((own[2], own[3]), (10, 5));
+        assert!((own[0] - 27).abs() <= 1 && (own[1] - 14).abs() <= 1, "{own:?}");
+        // A placement that is not a region places nothing.
+        let before = layer_count(&mut app);
+        for bad in [json!([1, 2, 3]), json!([0, 0, 0, 10]), json!([0, 0, 10, -1]), json!([0, 0, "10", 10]), json!([0, 0, 10, 10, 10]), json!("here")] {
+            let error = tool(&mut app, "import-mesh-bundle", bundle(Some(json!({ "region": bad })))).unwrap_err();
+            assert!(error.starts_with("INVALID_PLACEMENT: "), "{bad}: {error}");
+        }
+        assert_eq!(layer_count(&mut app), before);
     }
 }

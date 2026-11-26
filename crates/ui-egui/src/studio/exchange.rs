@@ -174,6 +174,29 @@ fn parse_points_2d(val: &Value) -> Vec<[f64; 2]> {
         .collect()
 }
 
+/// Where a bundle's picture goes: `placement.region`, `[x, y, width, height]` in document pixels
+/// (the region a `capture-view` of the selection answered). `None` without one; a region that is
+/// not four finite numbers with a positive size is an error, so the picture is never put elsewhere.
+fn placement_region(mesh: &Value) -> Result<Option<[f64; 4]>, String> {
+    let Some(region) = mesh.pointer("/placement/region").filter(|v| !v.is_null()) else { return Ok(None) };
+    let numbers: Option<Vec<f64>> = region.as_array().map(|a| a.iter().filter_map(Value::as_f64).filter(|n| n.is_finite()).collect());
+    match numbers.as_deref() {
+        Some(&[x, y, width, height]) if region.as_array().is_some_and(|a| a.len() == 4) && width > 0.0 && height > 0.0 => Ok(Some([x, y, width, height])),
+        _ => Err("INVALID_PLACEMENT: placement.region must be [x, y, width, height] with a positive width and height".into()),
+    }
+}
+
+/// The Place parameters that put a PNG over `region`: scaled to fit inside it, its proportions
+/// kept, and centred on it. A picture with the region's proportions covers it exactly.
+fn place_over(png: &[u8], region: [f64; 4]) -> Result<Value, String> {
+    // The size is the first thing a PNG says, after its signature: IHDR's width and height.
+    let side = |at: usize| png.get(at..at + 4).map(|b| f64::from(u32::from_be_bytes([b[0], b[1], b[2], b[3]]))).filter(|side| *side > 0.0);
+    let (width, height) = side(16).zip(side(20)).ok_or("INVALID_IMAGE: the bundle's PNG does not say its size")?;
+    let [x, y, w, h] = region;
+    let scale = (w / width).min(h / height);
+    Ok(json!({ "scale": scale * 100.0, "fit": false, "center": [x + w / 2.0, y + h / 2.0], "frame": false }))
+}
+
 pub fn import_mesh_bundle(app: &mut PhotocraftApp, p: &Value) -> Result<Value, String> {
     if app.session.active().is_none() {
         return Err("NO_DOCUMENT: no document is open in PAULGA Photo".into());
@@ -181,7 +204,7 @@ pub fn import_mesh_bundle(app: &mut PhotocraftApp, p: &Value) -> Result<Value, S
     let bundles = load_bundles(p)?;
 
     let mut polylines: Vec<(Vec<[f64; 2]>, bool)> = Vec::new();
-    let mut png_blobs: Vec<Vec<u8>> = Vec::new();
+    let mut png_blobs: Vec<(Vec<u8>, Option<[f64; 4]>)> = Vec::new();
 
     for bundle in &bundles {
         if let Some(curves) = bundle.get("curves").and_then(Value::as_array) {
@@ -199,7 +222,7 @@ pub fn import_mesh_bundle(app: &mut PhotocraftApp, p: &Value) -> Result<Value, S
                     && let Some(b64) = url.strip_prefix("data:image/png;base64,")
                     && let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64)
                 {
-                    png_blobs.push(bytes);
+                    png_blobs.push((bytes, placement_region(mesh)?));
                     continue;
                 }
                 let Some(verts_arr) = mesh.get("vertices").and_then(Value::as_array) else { continue };
@@ -216,9 +239,12 @@ pub fn import_mesh_bundle(app: &mut PhotocraftApp, p: &Value) -> Result<Value, S
     }
 
     // Every image is checked before anything is placed, so a broken one leaves the document as it was.
-    if let Some(bad) = png_blobs.iter().position(|png| !png.starts_with(PNG_SIGNATURE)) {
+    if let Some(bad) = png_blobs.iter().position(|(png, _)| !png.starts_with(PNG_SIGNATURE)) {
         return Err(format!("INVALID_IMAGE: image {bad} of the bundle is not a PNG"));
     }
+    // A picture that comes back where it was captured covers that region again, in the place's
+    // own undo step; any other lands as Place puts it.
+    let places = png_blobs.iter().map(|(png, region)| region.map_or_else(|| Ok(json!({})), |region| place_over(png, region))).collect::<Result<Vec<Value>, String>>()?;
 
     let mut imported_count = 0usize;
 
@@ -267,13 +293,13 @@ pub fn import_mesh_bundle(app: &mut PhotocraftApp, p: &Value) -> Result<Value, S
         imported_count += polylines.len();
     }
 
-    for (idx, png) in png_blobs.into_iter().enumerate() {
+    for (idx, ((png, _), place)) in png_blobs.into_iter().zip(places).enumerate() {
         photocraft_engine::file_cmds::place_bytes(
             &mut app.session,
             &format!("studio-import-{idx}.png"),
             png,
             None,
-            &json!({}),
+            &place,
         )
         .map_err(|e| e.to_string())?;
         imported_count += 1;
