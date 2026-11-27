@@ -1,17 +1,21 @@
-use craft::ui::contract::Show as _;
+use craft::behavior::IconId;
+use craft::ui::buttons::Button;
+use craft::ui::contract::{Props as _, Show as _};
+use craft::ui::primitives::IconSpec;
 use craft::ui::shell::{Title, TitleBar};
 
 use super::{PhotocraftApp, brand};
 
 // ----------------------------------------------------------------------------- title bar
 
-/// The app's top bar, in the shell's title slot: brand mark, menus and the document title. Nothing else sits at its
-/// far end, as in the reference application: the workspace switcher, command search and appearance mode live in
-/// Window › Workspace, Edit › Search and Window › Appearance (#13577).
+/// The app's top bar, in the shell's title slot: brand mark, menus and the document title. At its far end sits the
+/// PAULGA Studio button alone ([`crate::studio::open`]): the workspace switcher, command search and appearance mode
+/// live in Window › Workspace, Edit › Search and Window › Appearance (#13577).
 /// The framework `TitleBar` follows the window's frame: with the app's own frame (Windows and Linux) it is also the
 /// window's title bar and the caption buttons take its ends; with the system's frame it shows the content and no title.
 pub fn title_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     let title = title_text(app);
+    let mut studio = false;
     let out = TitleBar::new().show_titled(
         ui,
         Title::new(title),
@@ -22,8 +26,14 @@ pub fn title_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
                 crate::menus::menu_bar(app, ui);
             }
         },
-        |_, _| {},
+        |ui, _| {
+            let icon = IconSpec::svg(IconId::new("link"));
+            studio = Button::new(tl!("PAULGA Studio")).icon(icon).tooltip(tl!("Show PAULGA Studio, or start it")).show(ui).clicks > 0;
+        },
     );
+    if studio {
+        let _ = crate::menus::invoke(app, ui.ctx(), crate::studio::OPEN_COMMAND, serde_json::json!({}));
+    }
     // The bar never closes the window: File › Exit asks about unsaved work first.
     if out.close_requested {
         let _ = crate::menus::invoke(app, ui.ctx(), "file.exit", serde_json::json!({}));

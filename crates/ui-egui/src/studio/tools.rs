@@ -115,6 +115,7 @@ const REFUSED: &[&str] = &[
     "studio.tool",
     "studio.connect",
     "studio.disconnect",
+    "studio.open",
 ];
 
 /// Plug-in commands (`plugin.install`, `plugin.run`, `plugin.filter.<id>`, …) run or bring in

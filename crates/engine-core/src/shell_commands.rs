@@ -82,6 +82,7 @@ pub const SHELL_COMMANDS: &[(&str, &str, &[&str], Option<&str>)] = &[
     ("studio.disconnect", "Disconnect from PAULGA Studio", &[], None),
     ("studio.status", "PAULGA Studio Connection Status", &[], None),
     ("studio.tool", "Run a PAULGA Studio Tool", &[], None),
+    ("studio.open", "Show PAULGA Studio", &[], None),
     // Photoshop's Ctrl+Tab and Ctrl+Shift+Tab, on macOS too (⌘Tab belongs to the system, #2340).
     ("window.nextDocument", "Next Document", &[], Some("Ctrl+Tab")),
     ("window.previousDocument", "Previous Document", &[], Some("Ctrl+Shift+Tab")),

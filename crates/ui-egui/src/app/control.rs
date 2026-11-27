@@ -27,6 +27,12 @@ impl PhotocraftApp {
         self
     }
 
+    /// What the PAULGA Studio button does on this host: bring Studio forward or start it.
+    pub fn with_studio_opener(mut self: Box<Self>, open: crate::studio::Opener) -> Box<Self> {
+        self.studio_open = Some(open);
+        self
+    }
+
     /// Logic phase: run the tools PAULGA Studio asked for. Only `studio.tool` arrives here; any
     /// other method is refused, so the connection can do nothing a tool does not.
     fn drain_studio(&mut self, ctx: &egui::Context) {

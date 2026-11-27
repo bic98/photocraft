@@ -837,6 +837,8 @@ fn main() -> eframe::Result {
                 {
                     let link = photocraft_ui_egui::studio::Link::new(studio_wanted);
                     app = app.with_studio(link.clone(), paulga_studio::start(cc.egui_ctx.clone(), link));
+                    // The PAULGA Studio button, which needs no connection.
+                    app = app.with_studio_opener(Box::new(paulga_studio::open_studio));
                 }
             }
 

@@ -413,6 +413,9 @@ pub struct PhotocraftApp {
     /// their own, so a tool that starts a background job is answered when the job ends.
     #[cfg(not(target_arch = "wasm32"))]
     studio_control: Option<craft::automation::ControlChannel>,
+    /// What the PAULGA Studio button does on this host ([`studio::open`]); `None` where the button
+    /// opens Studio's website.
+    studio_open: Option<studio::Opener>,
     /// Live (uncommitted) adjustment edit shown on canvas while a slider is dragged.
     pub live_adjust: Option<(photocraft_doc::LayerId, Value)>,
     /// Frames rendered (for tests and the status bar).

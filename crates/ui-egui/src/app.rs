@@ -94,6 +94,7 @@ impl PhotocraftApp {
             studio: None,
             #[cfg(not(target_arch = "wasm32"))]
             studio_control: None,
+            studio_open: None,
             live_adjust: None,
             frame: 0,
             notices_live: notices::Live::default(),

@@ -258,7 +258,7 @@ pub(crate) fn panel_key(app: &PhotocraftApp) -> Option<State> {
 
 /// The ids this module answers: the `studio.*` commands and the panel's Window menu command.
 pub fn handles(id: &str) -> bool {
-    matches!(id, "studio.connect" | "studio.disconnect" | "studio.status" | "studio.tool") || id == PANEL_COMMAND
+    matches!(id, "studio.connect" | "studio.disconnect" | "studio.status" | "studio.tool" | OPEN_COMMAND) || id == PANEL_COMMAND
 }
 
 /// `studio.status`: the connection as the panel shows it.
@@ -283,6 +283,35 @@ pub fn status(app: &PhotocraftApp) -> Value {
     })
 }
 
+/// The PAULGA Studio button's command: the title bar's button and Home's link run it.
+pub const OPEN_COMMAND: &str = "studio.open";
+
+/// What the PAULGA Studio button does on the host: `Ok(true)` when Studio's window came forward or
+/// Studio was started, `Ok(false)` when Studio is not installed on this computer.
+pub type Opener = Box<dyn Fn() -> Result<bool, String>>;
+
+/// The PAULGA Studio button: Studio's window comes forward, or Studio starts. Where Studio is not
+/// installed, and on a host without that action, its website opens instead. It starts another
+/// program, so only the person at the keyboard runs it.
+pub fn open(app: &mut PhotocraftApp) -> Result<Value, String> {
+    if app.automation_input {
+        return Err(format!("{OPEN_COMMAND} opens another app: only the person at the keyboard can run it"));
+    }
+    match app.studio_open.as_ref().map(|open| open()) {
+        Some(Ok(true)) => Ok(json!({ "opened": "studio" })),
+        Some(Err(error)) => {
+            log::warn!("{error}");
+            app.ui.status = tl!("PAULGA Studio could not be started").into();
+            app.ui.status_error = true;
+            Err(error)
+        }
+        Some(Ok(false)) | None => {
+            let ctx = app.ctx().clone();
+            Ok(crate::links::open(app, &ctx, crate::links::DISCORD))
+        }
+    }
+}
+
 /// What a build without the connection says (the web build, and desktops Studio does not run on).
 pub const UNAVAILABLE: &str = "The PAULGA Studio connection is part of the Windows desktop app.";
 
@@ -296,6 +325,7 @@ pub fn wanted_in(prefs: &photocraft_engine::prefs::Preferences) -> bool {
 pub fn command(app: &mut PhotocraftApp, id: &str, params: &Value) -> Option<Result<Value, String>> {
     Some(match id {
         "studio.status" => Ok(status(app)),
+        OPEN_COMMAND => open(app),
         "studio.connect" | "studio.disconnect" => {
             let Some(link) = app.studio.clone() else { return Some(Err(UNAVAILABLE.into())) };
             let wanted = id == "studio.connect";
@@ -329,6 +359,24 @@ mod tests {
 
     fn new_document(app: &mut PhotocraftApp) {
         app.run("file.new", json!({ "width": 32, "height": 24 })).unwrap();
+    }
+
+    #[test]
+    fn the_studio_button_opens_studio_and_its_website_only_where_studio_is_not_installed() {
+        let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
+        assert_eq!(app.run(OPEN_COMMAND, json!({})).unwrap()["url"], crate::links::DISCORD, "a host without the action");
+        app = app.with_studio_opener(Box::new(|| Ok(false)));
+        assert_eq!(app.run(OPEN_COMMAND, json!({})).unwrap()["url"], crate::links::DISCORD, "Studio is not installed");
+        app = app.with_studio_opener(Box::new(|| Ok(true)));
+        app.ui.status.clear();
+        assert_eq!(app.run(OPEN_COMMAND, json!({})).unwrap()["opened"], "studio");
+        assert!(app.ui.status.is_empty(), "Studio came forward: nothing else happens");
+        app = app.with_studio_opener(Box::new(|| Err("access denied".into())));
+        assert!(app.run(OPEN_COMMAND, json!({})).is_err());
+        assert!(app.ui.status_error && app.ui.status == "PAULGA Studio could not be started");
+        // It starts another program: automation does not run it.
+        app.automation_input = true;
+        assert!(app.run(OPEN_COMMAND, json!({})).unwrap_err().contains("only the person at the keyboard"));
     }
 
     #[test]
