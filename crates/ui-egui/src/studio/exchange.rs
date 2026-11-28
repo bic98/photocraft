@@ -98,7 +98,7 @@ pub fn export_selected_mesh(app: &mut PhotocraftApp, p: &Value) -> Result<Value,
             x0_mm + width_mm, y0_mm + height_mm, 0.0,
             x0_mm, y0_mm + height_mm, 0.0,
         ],
-        "indices": [0, 1, 2, 0, 2, 3],
+        "faces": [0, 1, 2, 0, 2, 3],
         "uvs": [0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0],
         "material": {
             "name": doc_name,
@@ -166,6 +166,13 @@ pub fn export_selected_mesh(app: &mut PhotocraftApp, p: &Value) -> Result<Value,
     }
 
     Ok(result)
+}
+
+/// A mesh's triangle indices: `faces` in the shared bundle (AutoCAD, Rhino, SketchUp, Revit, Blender and
+/// Studio), or `indices` from a PAULGA app from before it wrote `faces` — it wrote and read only
+/// `indices`, so its meshes reached no other program and theirs never came in.
+fn mesh_faces(mesh: &Value) -> Option<&Vec<Value>> {
+    mesh.get("faces").or_else(|| mesh.get("indices")).and_then(Value::as_array)
 }
 
 fn load_bundles(p: &Value) -> Result<Vec<Value>, String> {
@@ -282,7 +289,7 @@ pub fn import_mesh_bundle(app: &mut PhotocraftApp, p: &Value) -> Result<Value, S
                     continue;
                 }
                 let (Some(verts_arr), Some(idx_arr)) =
-                    (mesh.get("vertices").and_then(Value::as_array), mesh.get("indices").and_then(Value::as_array))
+                    (mesh.get("vertices").and_then(Value::as_array), mesh_faces(mesh))
                 else {
                     empty += 1;
                     continue;

@@ -1040,6 +1040,8 @@ mod tests {
         assert!(ids.len() >= 2);
         let both = tool(&mut src, "export-selected-mesh", json!({ "ids": [ids[0], ids[1]] })).unwrap();
         assert_eq!((both["selectedCount"].clone(), both["pictureCount"].clone()), (json!(2), json!(1)));
+        // The shared bundle's key: Rhino and the other programs read a mesh's triangles from `faces`.
+        assert_eq!(tool(&mut src, "export-selected-mesh", json!({})).unwrap()["bundle"]["meshes"][0]["faces"], json!([0, 1, 2, 0, 2, 3]));
         let one_missing = tool(&mut src, "export-selected-mesh", json!({ "ids": [ids[0], "layer:999999"] })).unwrap();
         assert_eq!((one_missing["selectedCount"].clone(), one_missing["missingLayerCount"].clone()), (json!(1), json!(1)));
 
@@ -1048,7 +1050,7 @@ mod tests {
         let bundle = json!({
             "schemaVersion": "3.1", "units": "mm",
             "curves": [{ "points": [0,0,0, 10,0,0] }, { "points": [5,5,0] }],
-            "meshes": [{ "vertices": [0,0,0, 10,0,0, 10,10,0], "indices": triangles }],
+            "meshes": [{ "vertices": [0,0,0, 10,0,0, 10,10,0], "faces": triangles }],
             "texts": [{ "text": "A", "position": { "x": 0, "y": 0 } }],
         });
         let imported = tool(&mut dst, "import-mesh-bundle", json!({ "bundle": bundle })).unwrap();
