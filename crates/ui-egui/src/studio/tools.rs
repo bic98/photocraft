@@ -1029,6 +1029,35 @@ mod tests {
         assert!(layer_count(&mut dst) > before2);
     }
 
+    // Studio's agent transfer compares these counts: two layers sent as one picture answered "1",
+    // and the receiver said neither how many it was given nor what it left out.
+    #[test]
+    fn mesh_exchange_counts_layers_sent_and_what_the_receiver_left_out() {
+        let mut src = app();
+        tool(&mut src, "run-command", json!({ "command": "layer.new.layer", "params": {} })).unwrap();
+        let buckets = tool(&mut src, "query-buckets", json!({})).unwrap();
+        let ids: Vec<Value> = buckets["buckets"].as_array().unwrap().iter().map(|b| b["id"].clone()).collect();
+        assert!(ids.len() >= 2);
+        let both = tool(&mut src, "export-selected-mesh", json!({ "ids": [ids[0], ids[1]] })).unwrap();
+        assert_eq!((both["selectedCount"].clone(), both["pictureCount"].clone()), (json!(2), json!(1)));
+        let one_missing = tool(&mut src, "export-selected-mesh", json!({ "ids": [ids[0], "layer:999999"] })).unwrap();
+        assert_eq!((one_missing["selectedCount"].clone(), one_missing["missingLayerCount"].clone()), (json!(1), json!(1)));
+
+        let mut dst = app();
+        let triangles: Vec<u32> = (0..5_001u32).flat_map(|_| [0, 1, 2]).collect();
+        let bundle = json!({
+            "schemaVersion": "3.1", "units": "mm",
+            "curves": [{ "points": [0,0,0, 10,0,0] }, { "points": [5,5,0] }],
+            "meshes": [{ "vertices": [0,0,0, 10,0,0, 10,10,0], "indices": triangles }],
+            "texts": [{ "text": "A", "position": { "x": 0, "y": 0 } }],
+        });
+        let imported = tool(&mut dst, "import-mesh-bundle", json!({ "bundle": bundle })).unwrap();
+        assert_eq!(imported["sourceCount"], 4);
+        assert_eq!(imported["importedCount"], 2);
+        assert_eq!(imported["skipped"]["byReason"], json!({ "unsupported": 1, "empty": 1 }));
+        assert_eq!(imported["skipped"]["piecesByReason"], json!({ "limit": 1 }));
+    }
+
     #[test]
     fn run_command_refuses_code_actions_and_quitting_under_any_spelling() {
         let mut app = app();

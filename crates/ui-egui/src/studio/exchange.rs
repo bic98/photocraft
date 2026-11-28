@@ -15,6 +15,8 @@ use crate::PhotocraftApp;
 const SCHEMA_VERSION: &str = "3.1";
 const MAX_EXPORT_EDGE: f64 = 2048.0;
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+/// Triangles of one received mesh drawn as lines; the rest is reported as left out.
+const MAX_MESH_TRIANGLES: usize = 5_000;
 
 /// The layers `ids` names: numbers, or `"layer:<id>"` / `"<id>"` texts.
 fn wanted_layers(p: &Value) -> Vec<u64> {
@@ -33,8 +35,12 @@ pub fn export_selected_mesh(app: &mut PhotocraftApp, p: &Value) -> Result<Value,
     // inside the groups around it — on the whole canvas, so they keep their place. The copy drawn from is
     // changed, never the document.
     let wanted = wanted_layers(p);
+    // The layers asked for that are in the document: they all go in one picture, but each counts as
+    // sent, so Studio compares them with what it asked for (one picture is not one of three layers).
+    let mut found_layers = 0usize;
     if !wanted.is_empty() {
         let paths: Vec<Vec<usize>> = wanted.iter().filter_map(|id| document.path_of(photocraft_doc::LayerId(*id))).collect();
+        found_layers = paths.len();
         if paths.is_empty() {
             return Err("NO_SELECTION: the layers asked for are not in this PAULGA Photo document".into());
         }
@@ -115,6 +121,7 @@ pub fn export_selected_mesh(app: &mut PhotocraftApp, p: &Value) -> Result<Value,
         "max": { "x": x0_mm + width_mm, "y": y0_mm + height_mm, "z": 0.0 },
     });
 
+    let selected = if wanted.is_empty() { 1 } else { found_layers };
     let bundle = json!({
         "schemaVersion": SCHEMA_VERSION,
         "units": "mm",
@@ -122,8 +129,8 @@ pub fn export_selected_mesh(app: &mut PhotocraftApp, p: &Value) -> Result<Value,
             "platform": super::PLATFORM,
             "documentName": doc_name,
         },
-        "selectedCount": 1,
-        "exportedCount": 1,
+        "selectedCount": selected,
+        "exportedCount": selected,
         "meshes": [mesh],
         "curves": [],
         "points": [],
@@ -136,9 +143,12 @@ pub fn export_selected_mesh(app: &mut PhotocraftApp, p: &Value) -> Result<Value,
     });
 
     let mut result = json!({
-        "selectedElementCount": 1,
-        "selectedCount": 1,
-        "exportedCount": 1,
+        "selectedElementCount": selected,
+        "selectedCount": selected,
+        "exportedCount": selected,
+        "missingLayerCount": wanted.len().saturating_sub(found_layers),
+        "pictureCount": 1,
+        "skipped": { "count": 0, "byReason": {}, "partialPieces": 0 },
         "stats": stats,
         "bounds": bundle_bounds,
     });
@@ -237,19 +247,33 @@ pub fn import_mesh_bundle(app: &mut PhotocraftApp, p: &Value) -> Result<Value, S
 
     let mut polylines: Vec<(Vec<[f64; 2]>, bool)> = Vec::new();
     let mut png_blobs: Vec<(Vec<u8>, Option<[f64; 4]>)> = Vec::new();
+    // What the bundle held, how many of its objects the drawing below carries, and why the rest
+    // stayed out (the transfer report's counts): every line goes into one SVG layer.
+    let mut given = 0usize;
+    let mut drawn = 0usize;
+    let (mut unsupported, mut empty, mut over_limit) = (0usize, 0usize, 0usize);
 
     for bundle in &bundles {
+        // Points, texts, hatches and block instances have no picture here.
+        let kinds = ["points", "texts", "hatches", "instances"].iter().filter_map(|key| bundle.get(*key).and_then(Value::as_array)).map(Vec::len).sum::<usize>();
+        given += kinds;
+        unsupported += kinds;
         if let Some(curves) = bundle.get("curves").and_then(Value::as_array) {
             for curve in curves {
+                given += 1;
                 let pts = curve.get("points").map(parse_points_2d).unwrap_or_default();
                 let closed = curve.get("closed").and_then(Value::as_bool).unwrap_or(false);
                 if pts.len() >= 2 {
                     polylines.push((pts, closed));
+                    drawn += 1;
+                } else {
+                    empty += 1;
                 }
             }
         }
         if let Some(meshes) = bundle.get("meshes").and_then(Value::as_array) {
             for mesh in meshes {
+                given += 1;
                 if let Some(url) = mesh.pointer("/material/textureDataUrl").and_then(Value::as_str)
                     && let Some(b64) = url.strip_prefix("data:image/png;base64,")
                     && let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64)
@@ -257,14 +281,27 @@ pub fn import_mesh_bundle(app: &mut PhotocraftApp, p: &Value) -> Result<Value, S
                     png_blobs.push((bytes, placement_region(mesh)?));
                     continue;
                 }
-                let Some(verts_arr) = mesh.get("vertices").and_then(Value::as_array) else { continue };
-                let Some(idx_arr) = mesh.get("indices").and_then(Value::as_array) else { continue };
+                let (Some(verts_arr), Some(idx_arr)) =
+                    (mesh.get("vertices").and_then(Value::as_array), mesh.get("indices").and_then(Value::as_array))
+                else {
+                    empty += 1;
+                    continue;
+                };
                 let verts: Vec<[f64; 2]> = verts_arr.chunks_exact(3).filter_map(|c| Some([c[0].as_f64()?, c[1].as_f64()?])).collect();
                 let indices: Vec<usize> = idx_arr.iter().filter_map(|v| v.as_u64().map(|n| n as usize)).collect();
-                for tri in indices.chunks_exact(3).take(5_000) {
+                let before = polylines.len();
+                for tri in indices.chunks_exact(3).take(MAX_MESH_TRIANGLES) {
                     if let (Some(&a), Some(&b), Some(&c)) = (verts.get(tri[0]), verts.get(tri[1]), verts.get(tri[2])) {
                         polylines.push((vec![a, b, c], true));
                     }
+                }
+                if polylines.len() == before {
+                    empty += 1;
+                    continue;
+                }
+                drawn += 1;
+                if indices.len() / 3 > MAX_MESH_TRIANGLES {
+                    over_limit += 1;
                 }
             }
         }
@@ -322,7 +359,7 @@ pub fn import_mesh_bundle(app: &mut PhotocraftApp, p: &Value) -> Result<Value, S
             &json!({ "smartObject": true }),
         )
         .map_err(|e| e.to_string())?;
-        imported_count += polylines.len();
+        imported_count += drawn;
     }
 
     for (idx, ((png, _), place)) in png_blobs.into_iter().zip(places).enumerate() {
@@ -337,8 +374,16 @@ pub fn import_mesh_bundle(app: &mut PhotocraftApp, p: &Value) -> Result<Value, S
         imported_count += 1;
     }
 
+    let by = |list: &[(&str, usize)]| list.iter().filter(|(_, n)| *n > 0).map(|(reason, n)| (reason.to_string(), json!(n))).collect::<serde_json::Map<String, Value>>();
     Ok(json!({
+        "sourceCount": given,
         "importedCount": imported_count,
         "createdCount": imported_count,
+        "skipped": {
+            "count": unsupported + empty,
+            "byReason": by(&[("unsupported", unsupported), ("empty", empty)]),
+            "partialPieces": over_limit,
+            "piecesByReason": by(&[("limit", over_limit)]),
+        },
     }))
 }
