@@ -16,9 +16,41 @@ const SCHEMA_VERSION: &str = "3.1";
 const MAX_EXPORT_EDGE: f64 = 2048.0;
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 
+/// The layers `ids` names: numbers, or `"layer:<id>"` / `"<id>"` texts.
+fn wanted_layers(p: &Value) -> Vec<u64> {
+    p.get("ids")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|id| id.as_u64().or_else(|| id.as_str().and_then(|text| text.strip_prefix("layer:").unwrap_or(text).trim().parse().ok())))
+        .collect()
+}
+
 pub fn export_selected_mesh(app: &mut PhotocraftApp, p: &Value) -> Result<Value, String> {
     let state = app.session.active().ok_or("NO_DOCUMENT: no document is open in PAULGA Photo")?;
-    let document = state.doc.clone();
+    let mut document = (*state.doc).clone();
+    // `ids` (layer ids, or Studio's `layer:<id>`): only those layers are sent — each with what it holds, and
+    // inside the groups around it — on the whole canvas, so they keep their place. The copy drawn from is
+    // changed, never the document.
+    let wanted = wanted_layers(p);
+    if !wanted.is_empty() {
+        let paths: Vec<Vec<usize>> = wanted.iter().filter_map(|id| document.path_of(photocraft_doc::LayerId(*id))).collect();
+        if paths.is_empty() {
+            return Err("NO_SELECTION: the layers asked for are not in this PAULGA Photo document".into());
+        }
+        let all: Vec<Vec<usize>> = document.walk().into_iter().map(|(path, ..)| path).collect();
+        for path in all {
+            let inside = paths.iter().any(|w| path.starts_with(w));
+            let around = paths.iter().any(|w| w.len() > path.len() && w.starts_with(&path));
+            if let Some(layer) = document.layer_at_mut(&path) {
+                if around {
+                    layer.visible = true;
+                } else if !inside {
+                    layer.visible = false;
+                }
+            }
+        }
+    }
     let doc_name = state
         .path
         .as_deref()
@@ -28,7 +60,7 @@ pub fn export_selected_mesh(app: &mut PhotocraftApp, p: &Value) -> Result<Value,
     let bounds = document.bounds();
     // A pixel selection sends what it encloses (its bounding box), in its place on the canvas;
     // no selection, or `"scope": "all"`, sends the whole canvas.
-    let whole = p.get("scope").and_then(Value::as_str) == Some("all");
+    let whole = p.get("scope").and_then(Value::as_str) == Some("all") || !wanted.is_empty();
     let area = if whole { None } else { document.selection.as_ref().map(|s| s.content_bounds().intersect(&bounds)) }
         .filter(|r| !r.is_empty() && *r != bounds);
     let source = area.unwrap_or(bounds);
