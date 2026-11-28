@@ -197,6 +197,7 @@ fn serve(ctx: &egui::Context, link: &Link, tx: &SyncSender<ControlRequest>, root
     socket.get_ref().set_read_timeout(Some(POLL))?;
 
     let (mut signed_in, mut told): (bool, Option<Document>) = (false, None);
+    let mut client_id = String::new();
     let (opened, mut heard) = (Instant::now(), Instant::now());
     loop {
         let state = link.snapshot();
@@ -237,6 +238,7 @@ fn serve(ctx: &egui::Context, link: &Link, tx: &SyncSender<ControlRequest>, root
             "auth:required" if !signed_in => send(&mut socket, wire::envelope("auth", json!({ "token": bridge.token })))?,
             "auth:success" if !signed_in => {
                 signed_in = true;
+                client_id = payload["clientId"].as_str().unwrap_or_default().to_string();
                 link.connected(bridge.port, bridge.desktop_version.clone());
                 ctx.request_repaint();
             }
@@ -247,7 +249,7 @@ fn serve(ctx: &egui::Context, link: &Link, tx: &SyncSender<ControlRequest>, root
             "ping" => send(&mut socket, wire::envelope("pong", json!({})))?,
             "disconnect" => return Ok(if wire::shutting_down(payload) { End::StudioExited } else { End::Closed }),
             "cad:execute-tool" if signed_in => {
-                if let Some(answer) = execute(ctx, link, tx, &mut socket, payload)? {
+                if let Some(answer) = execute(ctx, link, tx, &mut socket, payload, &client_id)? {
                     send(&mut socket, answer)?;
                 }
             }
@@ -268,10 +270,14 @@ fn patience(payload: &Value) -> Duration {
 
 /// Run the tool `payload` asks for on the UI thread and build its answer. `None` when the
 /// request has no usable id, so there is nothing to address an answer to.
-///
-/// Only the tool's name, its parameters and the document it was written for go to the app: this
-/// program has no script tool, so an authorization Studio attached is not passed on.
-fn execute(ctx: &egui::Context, link: &Link, tx: &SyncSender<ControlRequest>, socket: &mut Socket, payload: &Value) -> Result<Option<String>, Failure> {
+fn execute(
+    ctx: &egui::Context,
+    link: &Link,
+    tx: &SyncSender<ControlRequest>,
+    socket: &mut Socket,
+    payload: &Value,
+    client_id: &str,
+) -> Result<Option<String>, Failure> {
     let Some(request_id) = wire::identifier(&payload["requestId"]) else { return Ok(None) };
     let started = Instant::now();
     let Some(tool) = wire::identifier(&payload["toolName"]) else {
@@ -281,6 +287,11 @@ fn execute(ctx: &egui::Context, link: &Link, tx: &SyncSender<ControlRequest>, so
     let mut params = json!({ "name": tool, "parameters": payload["parameters"] });
     if let Some(expected) = payload["expectedRuntimeDocumentId"].as_str() {
         params["expectedRuntimeDocumentId"] = json!(expected);
+    }
+    if payload["scriptAuthorization"].is_object() {
+        params["scriptAuthorization"] = payload["scriptAuthorization"].clone();
+        params["requestId"] = json!(request_id);
+        params["clientId"] = json!(client_id);
     }
     let wait = patience(payload);
     let (request, reply) = ControlRequest::new("studio.tool", params);

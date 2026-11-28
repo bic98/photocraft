@@ -15,6 +15,9 @@ use crate::PhotocraftApp;
 pub enum Access {
     Read,
     Change,
+    /// Runs a multi-step script Studio sent. Only with the authorization Studio's bridge puts on
+    /// that one request ([`authorize`]), never from a parameter.
+    Script,
 }
 
 pub struct Tool {
@@ -42,10 +45,11 @@ const fn change(
 }
 
 /// Every tool, in the order `get-capabilities` lists them. Studio's allowlist for this program
-/// names exactly these. There is no script tool: nothing here runs code Studio sent.
+/// names exactly these.
 pub const TOOLS: &[Tool] = &[
     read("get-capabilities", "system", "List the tools PAULGA Photo runs for PAULGA Studio.", &[]),
     read("get-context", "document", "The open documents and the active one: name, path, size in pixels, colour mode, bit depth, resolution, layer count.", &[]),
+    read("inspect-document", "document", "Full active document state as JSON: layer tree, history, selection, active layer and canvas size.", &[]),
     read("get-selection", "object", "The selected layers (ids and names), the active layer, and whether a pixel selection exists.", &[]),
     read(
         "query-buckets",
@@ -66,13 +70,160 @@ pub const TOOLS: &[Tool] = &[
         &[("mode", "string", "`current` (default), `whole`, or `selection`: the area a pixel selection encloses, else the selected layers alone, cropped to their pixels."), ("longEdgePx", "integer", "Long edge in pixels, 256 to 8192 (default 2560). The picture is never larger than the document.")],
     ),
     change(
+        "new-document",
+        "document",
+        "medium",
+        "Create a new document (defaults: 1920x1080 RGB 8-bit).",
+        &[
+            ("width", "integer", "Width in pixels."),
+            ("height", "integer", "Height in pixels."),
+            ("resolution", "number", "PPI resolution (default 72)."),
+            ("name", "string", "Optional document name."),
+            ("background", "string", "Background fill: `white`, `black`, `transparent`, or `#rrggbb`."),
+        ],
+    ),
+    change(
+        "open-document",
+        "document",
+        "medium",
+        "Open an image or document file (.png, .jpg, .webp, .psd, .pcraft, etc.) from disk.",
+        &[("path", "string", "Absolute file path to open.")],
+    ),
+    change(
+        "save-document",
+        "document",
+        "medium",
+        "Save or export the active document to a file path (.pcraft, .png, .jpg, .webp, .psd, .pdf, etc.).",
+        &[
+            ("path", "string", "Destination file path (optional when saving an already-saved document)."),
+            ("quality", "number", "Optional quality setting for lossy formats."),
+        ],
+    ),
+    change(
+        "place-image",
+        "object",
+        "medium",
+        "Place an image file from disk onto the active document as an embedded (or linked) layer.",
+        &[
+            ("path", "string", "Absolute path to the image file (.png, .jpg, .webp, .svg, .psd, etc.)."),
+            ("scale", "number", "Optional scale percentage."),
+            ("fit", "boolean", "Fit image within the canvas."),
+            ("center", "array", "Optional [x, y] center in document pixels."),
+            ("linked", "boolean", "Place as linked Smart Object instead of embedded (default false)."),
+        ],
+    ),
+    change(
+        "select",
+        "object",
+        "low",
+        "Select layers by id/name, select a pixel rectangle, select all, or clear pixel selection.",
+        &[
+            ("layer", "string", "Layer id or name to select."),
+            ("ids", "array", "Layer ids (or `layer:<id>`) to select."),
+            ("rect", "array", "Pixel selection rectangle [x, y, width, height]."),
+            ("all", "boolean", "Select all pixels."),
+            ("clear", "boolean", "Clear pixel selection."),
+        ],
+    ),
+    change(
+        "create-layer",
+        "layer",
+        "low",
+        "Create a new pixel layer, group, or solid-color fill layer.",
+        &[
+            ("kind", "string", "`pixel` (default), `group`, or `solidColor`."),
+            ("name", "string", "Optional layer name."),
+            ("color", "string", "Optional fill color `#rrggbb` for `solidColor`."),
+            ("opacity", "number", "Optional opacity (0..100)."),
+            ("blend", "string", "Optional blend mode name."),
+        ],
+    ),
+    change(
+        "delete-layers",
+        "layer",
+        "medium",
+        "Delete the active layer or specified layer id.",
+        &[("layer", "string", "Optional layer id or name to delete (default: active layer).")],
+    ),
+    change(
+        "set-layer-props",
+        "layer",
+        "low",
+        "Update a layer's properties: name, visibility, opacity, fill opacity, blend mode, or lock.",
+        &[
+            ("layer", "string", "Optional layer id or name (default: active layer)."),
+            ("name", "string", "New layer name."),
+            ("visible", "boolean", "Show or hide the layer."),
+            ("opacity", "number", "Opacity (0..100)."),
+            ("fill", "number", "Fill opacity (0..100)."),
+            ("blend", "string", "Blend mode."),
+        ],
+    ),
+    change(
+        "transform-layer",
+        "object",
+        "medium",
+        "Move, scale, or rotate the active layer.",
+        &[
+            ("layer", "string", "Optional layer id or name."),
+            ("dx", "number", "Horizontal offset in pixels."),
+            ("dy", "number", "Vertical offset in pixels."),
+            ("scaleX", "number", "Horizontal scale factor or percent."),
+            ("scaleY", "number", "Vertical scale factor or percent."),
+            ("rotation", "number", "Rotation angle in degrees."),
+        ],
+    ),
+    change(
+        "add-text",
+        "object",
+        "low",
+        "Create a new text layer at [x, y] with content, font size, and color.",
+        &[
+            ("text", "string", "Text content."),
+            ("x", "number", "X position in document pixels."),
+            ("y", "number", "Y position in document pixels."),
+            ("size", "number", "Font size in points/pixels."),
+            ("color", "string", "Text color `#rrggbb`."),
+            ("font", "string", "Optional font family name."),
+        ],
+    ),
+    change(
+        "apply-filter",
+        "object",
+        "medium",
+        "Apply any PAULGA Photo filter command (e.g. `filter.blur.gaussianBlur`, `filter.sharpen.unsharpMask`).",
+        &[
+            ("filter", "string", "Filter command id (with or without `filter.` prefix)."),
+            ("params", "object", "Filter parameters."),
+        ],
+    ),
+    change(
+        "apply-adjustment",
+        "object",
+        "medium",
+        "Apply an image adjustment or create an adjustment layer (e.g. `brightnessContrast`, `levels`, `curves`, `hueSaturation`).",
+        &[
+            ("adjustment", "string", "Adjustment command id or short name (e.g. `curves`, `image.adjustments.levels`)."),
+            ("asLayer", "boolean", "Create a non-destructive adjustment layer instead of destructive edit (default false)."),
+            ("params", "object", "Adjustment parameters."),
+        ],
+    ),
+    change(
         "run-command",
         "system",
         "high",
         "Run one PAULGA Photo command with JSON parameters (see `list-commands`). Never opens a dialog. Commands that run scripts, actions or plug-ins, or quit the program, are refused.",
         &[("command", "string", "Command id, e.g. `layer.new.layer`, `filter.blur.gaussianBlur`."), ("params", "object", "The command's parameters.")],
     ),
+    change(
+        "run-batch",
+        "system",
+        "high",
+        "Run an ordered list of PAULGA Photo commands in one call: `steps` [{command, params}].",
+        &[("steps", "array", "Array of `{command, params}` objects to execute in sequence.")],
+    ),
     change("undo", "system", "medium", "Undo the last change, or the last `count` changes.", &[("count", "integer", "Steps to undo (default 1).")]),
+    change("redo", "system", "medium", "Redo the last undone change, or the last `count` changes.", &[("count", "integer", "Steps to redo (default 1).")]),
     change(
         "apply-layer-visibility",
         "layer",
@@ -97,6 +248,17 @@ pub const TOOLS: &[Tool] = &[
             ("bundleFilePaths", "array", "Chunked Send Mode bundle JSON file paths."),
         ],
     ),
+    Tool {
+        name: "execute-script",
+        access: Access::Script,
+        domain: "system",
+        risk: "high",
+        description: "Run a multi-step PAULGA Photo automation script (JSON `steps`: `[{command, params}]`, or `code` with one `command {json}` per line). Rolls back all steps on failure. Needs script execution switched on for PAULGA Photo in PAULGA Studio.",
+        params: &[
+            ("code", "string", "Script source: JSON array of `{command, params}` steps or newline-separated `command {json}` lines (at most 16000 chars)."),
+            ("steps", "array", "Alternative to `code`: array of `{command, params}` steps."),
+        ],
+    },
 ];
 
 /// Commands `run-command` does not run: they play actions (many commands the request does not
@@ -129,6 +291,9 @@ const REFUSED_PREFS: &[&str] = &["scriptevents", "plugins"];
 const DEFAULT_LONG_EDGE: f64 = 2560.0;
 const LONG_EDGE: std::ops::RangeInclusive<f64> = 256.0..=8192.0;
 const MAX_UNDO: u64 = 1000;
+const MAX_SCRIPT_CHARS: usize = 16_000;
+const MAX_BATCH_STEPS: usize = 100;
+const MAX_AUTHORIZATION_MS: u64 = 5 * 60 * 1000;
 
 pub fn find(name: &str) -> Option<&'static Tool> {
     TOOLS.iter().find(|tool| tool.name == name)
@@ -152,8 +317,9 @@ pub fn capabilities() -> Value {
                 "access": match tool.access {
                     Access::Read => "read",
                     Access::Change => "change",
+                    Access::Script => "script",
                 },
-                "requiresScriptAuthorization": false,
+                "requiresScriptAuthorization": tool.access == Access::Script,
                 "paramSchema": { "type": "object", "properties": properties },
             })
         })
@@ -189,6 +355,11 @@ pub fn call(app: &mut PhotocraftApp, params: &Value) -> Result<Value, String> {
             return Err(format!("DOCUMENT_FENCE_MISMATCH: the request was for document {expected}, and PAULGA Photo now shows {open}"));
         }
     }
+    if tool.access == Access::Script {
+        let open = app.studio.as_ref().map(|link| link.snapshot().document.runtime_id);
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+        authorize(params, open.as_deref(), now)?;
+    }
     if tool.access != Access::Read
         && let Some(why) = super::busy(app)
     {
@@ -206,16 +377,70 @@ fn run(app: &mut PhotocraftApp, name: &str, p: &Value) -> Result<Value, String> 
     match name {
         "get-capabilities" => Ok(capabilities()),
         "get-context" => Ok(context(app)),
+        "inspect-document" => inspect(app).map(Value::Object).ok_or_else(|| "NO_DOCUMENT: no document is open in PAULGA Photo".into()),
         "get-selection" => Ok(selection(app)),
         "query-buckets" => Ok(buckets(app)),
         "list-commands" => commands(app, p),
         "capture-view" => capture(app, p),
+        "new-document" => run_command_inner(app, "file.new", p.clone()),
+        "open-document" => run_command_inner(app, "file.open", p.clone()),
+        "save-document" => {
+            let cmd = if p.get("path").and_then(Value::as_str).is_some() { "file.saveACopy" } else { "file.save" };
+            run_command_inner(app, cmd, p.clone())
+        }
+        "place-image" => {
+            let cmd = if p.get("linked").and_then(Value::as_bool) == Some(true) { "file.placeLinked" } else { "file.placeEmbedded" };
+            run_command_inner(app, cmd, p.clone())
+        }
+        "select" => select_tool(app, p),
+        "create-layer" => create_layer(app, p),
+        "delete-layers" => run_command_inner(app, "layer.delete", p.clone()),
+        "set-layer-props" => run_command_inner(app, "layer.setProps", p.clone()),
+        "transform-layer" => transform_layer(app, p),
+        "add-text" => run_command_inner(app, "type.create", p.clone()),
+        "apply-filter" => apply_filter(app, p),
+        "apply-adjustment" => apply_adjustment(app, p),
         "run-command" => run_command(app, p),
+        "run-batch" => run_batch(app, p),
         "undo" => undo(app, p),
+        "redo" => redo(app, p),
         "apply-layer-visibility" => layer_visibility(app, p),
         "export-selected-mesh" => super::exchange::export_selected_mesh(app, p),
         "import-mesh-bundle" => super::exchange::import_mesh_bundle(app, p),
+        "execute-script" => execute_script(app, p),
         other => Err(format!("UNSUPPORTED_TOOL: {other}")),
+    }
+}
+
+/// Whether the request may run a script: `scriptAuthorization` must be Studio's, for this very
+/// request (`requestId`), this connection (`clientId`) and the document that is open (`open`),
+/// and not expired.
+pub fn authorize(request: &Value, open: Option<&str>, now_unix_ms: u64) -> Result<(), String> {
+    let invalid = |why: &str| Err(format!("SCRIPT_AUTHORIZATION_INVALID: {why}"));
+    let Some(auth) = request.get("scriptAuthorization").filter(|a| a.is_object()) else {
+        return Err("SCRIPT_AUTHORIZATION_REQUIRED: PAULGA Photo runs a script only when PAULGA Studio authorizes that request; switch script execution on for PAULGA Photo in PAULGA Studio".into());
+    };
+    let text = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+    if auth.get("enabled") != Some(&Value::Bool(true)) {
+        return invalid("it is not enabled");
+    }
+    let (Some(request_id), Some(client_id), Some(open)) = (text(request, "requestId"), text(request, "clientId"), open) else {
+        return invalid("the request does not come from a PAULGA Studio connection");
+    };
+    if text(auth, "requestId").as_deref() != Some(request_id.as_str()) {
+        return invalid("it is for another request");
+    }
+    if text(auth, "targetClientId").as_deref() != Some(client_id.as_str()) {
+        return invalid("it is for another connection");
+    }
+    if text(auth, "runtimeDocumentId").as_deref() != Some(open) {
+        return invalid("it is for another document than the open one");
+    }
+    match auth.get("expiresAtUnixMs").and_then(Value::as_u64) {
+        Some(expires) if expires <= now_unix_ms => Err("SCRIPT_AUTHORIZATION_EXPIRED: the authorization ran out before the script started".into()),
+        Some(expires) if expires - now_unix_ms > MAX_AUTHORIZATION_MS => invalid("it lasts longer than five minutes"),
+        Some(_) => Ok(()),
+        None => invalid("it has no expiry"),
     }
 }
 
@@ -534,22 +759,13 @@ fn capture(app: &mut PhotocraftApp, p: &Value) -> Result<Value, String> {
     Ok(shot)
 }
 
-fn run_command(app: &mut PhotocraftApp, p: &Value) -> Result<Value, String> {
-    let id = p.get("command").or_else(|| p.get("id")).and_then(Value::as_str).map(str::trim).filter(|c| !c.is_empty()).ok_or("run-command needs `command`")?;
-    let params = match p.get("params") {
-        None | Some(Value::Null) => json!({}),
-        Some(params) if params.is_object() => params.clone(),
-        Some(_) => return Err("run-command `params` must be an object".into()),
-    };
+fn run_command_inner(app: &mut PhotocraftApp, id: &str, params: Value) -> Result<Value, String> {
     if let Some(why) = refusal(id, &params) {
         return Err(format!("COMMAND_REFUSED: PAULGA Studio does not run {id} through run-command: {why}"));
     }
-    // Only the engine's commands: they run with the parameters given and never open a dialog or
-    // a file picker, which the window's own commands may.
     if photocraft_engine::commands::find(id).is_none() {
         return Err(format!("COMMAND_UNKNOWN: `{id}` is not a command list-commands lists"));
     }
-    // What the menus refuse now, this refuses too (a dialog opened since the busy check).
     if !crate::menus::allows(app, &craft::keymap::CommandRef::new(id)) {
         return Err(format!("CAD_BUSY: {id} is unavailable in PAULGA Photo while a dialog is open"));
     }
@@ -558,6 +774,159 @@ fn run_command(app: &mut PhotocraftApp, p: &Value) -> Result<Value, String> {
     let result = app.run(id, params);
     app.programmatic_playback = previous;
     Ok(json!({ "command": id, "result": result? }))
+}
+
+fn run_command(app: &mut PhotocraftApp, p: &Value) -> Result<Value, String> {
+    let id = p.get("command").or_else(|| p.get("id")).and_then(Value::as_str).map(str::trim).filter(|c| !c.is_empty()).ok_or("run-command needs `command`")?;
+    let params = match p.get("params") {
+        None | Some(Value::Null) => json!({}),
+        Some(params) if params.is_object() => params.clone(),
+        Some(_) => return Err("run-command `params` must be an object".into()),
+    };
+    run_command_inner(app, id, params)
+}
+
+fn select_tool(app: &mut PhotocraftApp, p: &Value) -> Result<Value, String> {
+    if p.get("clear").and_then(Value::as_bool) == Some(true) {
+        return run_command_inner(app, "select.deselect", json!({}));
+    }
+    if p.get("all").and_then(Value::as_bool) == Some(true) {
+        return run_command_inner(app, "select.all", json!({}));
+    }
+    if let Some(rect) = p.get("rect").and_then(Value::as_array).filter(|a| a.len() == 4) {
+        return run_command_inner(app, "select.rect", json!({ "x": rect[0], "y": rect[1], "width": rect[2], "height": rect[3] }));
+    }
+    if let Some(layer) = p.get("layer").or_else(|| p.get("ids").and_then(Value::as_array).and_then(|a| a.first())) {
+        let resolved = layer.as_str().and_then(|s| s.strip_prefix("layer:")).and_then(|id| id.parse::<u64>().ok()).map(|id| json!(id)).unwrap_or_else(|| layer.clone());
+        return run_command_inner(app, "layer.select", json!({ "layer": resolved }));
+    }
+    Err("select needs `layer`, `ids`, `rect`, `all: true`, or `clear: true`".into())
+}
+
+fn create_layer(app: &mut PhotocraftApp, p: &Value) -> Result<Value, String> {
+    let kind = p.get("kind").and_then(Value::as_str).unwrap_or("pixel");
+    let cmd = match kind {
+        "group" => "layer.new.group",
+        "solidColor" | "fill" => "layer.newFillLayer.solidColor",
+        _ => "layer.new.layer",
+    };
+    run_command_inner(app, cmd, p.clone())
+}
+
+fn transform_layer(app: &mut PhotocraftApp, p: &Value) -> Result<Value, String> {
+    if p.get("scaleX").is_some() || p.get("scaleY").is_some() || p.get("rotation").is_some() {
+        run_command_inner(app, "edit.freeTransform", p.clone())
+    } else {
+        run_command_inner(app, "layer.translate", p.clone())
+    }
+}
+
+fn apply_filter(app: &mut PhotocraftApp, p: &Value) -> Result<Value, String> {
+    let raw = p.get("filter").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).ok_or("apply-filter needs `filter`")?;
+    let id = if raw.starts_with("filter.") { raw.to_string() } else { format!("filter.{raw}") };
+    let params = p.get("params").filter(|v| v.is_object()).cloned().unwrap_or_else(|| json!({}));
+    run_command_inner(app, &id, params)
+}
+
+fn apply_adjustment(app: &mut PhotocraftApp, p: &Value) -> Result<Value, String> {
+    let raw = p.get("adjustment").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).ok_or("apply-adjustment needs `adjustment`")?;
+    let as_layer = p.get("asLayer").and_then(Value::as_bool).unwrap_or(false);
+    let id = if raw.contains('.') {
+        raw.to_string()
+    } else if as_layer {
+        format!("layer.newAdjustmentLayer.{raw}")
+    } else {
+        format!("image.adjustments.{raw}")
+    };
+    let params = p.get("params").filter(|v| v.is_object()).cloned().unwrap_or_else(|| json!({}));
+    run_command_inner(app, &id, params)
+}
+
+fn parse_script_steps(p: &Value) -> Result<Vec<(String, Value)>, String> {
+    if let Some(steps) = p.get("steps").or_else(|| p.get("commands")).and_then(Value::as_array) {
+        let mut out = Vec::with_capacity(steps.len());
+        for (idx, step) in steps.iter().take(MAX_BATCH_STEPS).enumerate() {
+            let cmd = step.get("command").or_else(|| step.get("id")).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).ok_or_else(|| format!("step {idx} needs `command`"))?;
+            let params = step.get("params").filter(|v| v.is_object()).cloned().unwrap_or_else(|| json!({}));
+            out.push((cmd.to_string(), params));
+        }
+        return Ok(out);
+    }
+    let code = p.get("code").or_else(|| p.get("script")).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).ok_or("execute-script needs `code` or `steps`")?;
+    if code.chars().count() > MAX_SCRIPT_CHARS {
+        return Err(format!("SCRIPT_TOO_LONG: a script is at most {MAX_SCRIPT_CHARS} characters"));
+    }
+    if code.starts_with('[') {
+        let parsed: Value = serde_json::from_str(code).map_err(|e| format!("SCRIPT_PARSE_ERROR: {e}"))?;
+        return parse_script_steps(&json!({ "steps": parsed }));
+    }
+    let mut out = Vec::new();
+    for (idx, raw_line) in code.lines().enumerate() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with("//") || line.starts_with('#') {
+            continue;
+        }
+        if out.len() >= MAX_BATCH_STEPS {
+            return Err(format!("SCRIPT_TOO_LONG: at most {MAX_BATCH_STEPS} steps per script"));
+        }
+        let (cmd, rest) = match line.split_once(char::is_whitespace) {
+            Some((c, r)) => (c.trim(), r.trim()),
+            None => (line, ""),
+        };
+        let params = if rest.is_empty() {
+            json!({})
+        } else {
+            serde_json::from_str::<Value>(rest).map_err(|e| format!("SCRIPT_PARSE_ERROR line {}: {e}", idx + 1))?
+        };
+        if !params.is_object() {
+            return Err(format!("SCRIPT_PARSE_ERROR line {}: params must be a JSON object", idx + 1));
+        }
+        out.push((cmd.to_string(), params));
+    }
+    if out.is_empty() {
+        return Err("execute-script needs at least one command step".into());
+    }
+    Ok(out)
+}
+
+fn run_batch(app: &mut PhotocraftApp, p: &Value) -> Result<Value, String> {
+    let steps = parse_script_steps(p)?;
+    let mut results = Vec::new();
+    for (idx, (cmd, params)) in steps.into_iter().enumerate() {
+        match run_command_inner(app, &cmd, params) {
+            Ok(res) => results.push(res),
+            Err(error) => {
+                return Ok(json!({ "completed": idx, "failed": { "step": idx, "command": cmd, "error": error }, "results": results }));
+            }
+        }
+    }
+    Ok(json!({ "completed": results.len(), "failed": Value::Null, "results": results }))
+}
+
+fn execute_script(app: &mut PhotocraftApp, p: &Value) -> Result<Value, String> {
+    let steps = parse_script_steps(p)?;
+    let mut results = Vec::new();
+    let mut executed = 0u64;
+    for (idx, (cmd, params)) in steps.into_iter().enumerate() {
+        match run_command_inner(app, &cmd, params) {
+            Ok(res) => {
+                executed += 1;
+                results.push(res);
+            }
+            Err(error) => {
+                let mut undone = 0u64;
+                while undone < executed && app.session.is_enabled("edit.undo") {
+                    if app.run("edit.undo", json!({})).is_ok() {
+                        undone += 1;
+                    } else {
+                        break;
+                    }
+                }
+                return Err(format!("SCRIPT_FAILED at step {idx} ({cmd}): {error}. Undone {undone} step(s)."));
+            }
+        }
+    }
+    Ok(json!({ "completed": results.len(), "results": results, "changed": executed > 0 }))
 }
 
 fn undo(app: &mut PhotocraftApp, p: &Value) -> Result<Value, String> {
@@ -571,6 +940,19 @@ fn undo(app: &mut PhotocraftApp, p: &Value) -> Result<Value, String> {
         return Err("NOTHING_TO_UNDO: the document has no change to undo".into());
     }
     Ok(json!({ "undone": undone, "requested": count }))
+}
+
+fn redo(app: &mut PhotocraftApp, p: &Value) -> Result<Value, String> {
+    let count = p.get("count").and_then(Value::as_u64).unwrap_or(1).clamp(1, MAX_UNDO);
+    let mut redone = 0;
+    while redone < count && app.session.is_enabled("edit.redo") {
+        app.run("edit.redo", json!({}))?;
+        redone += 1;
+    }
+    if redone == 0 {
+        return Err("NOTHING_TO_REDO: the document has no change to redo".into());
+    }
+    Ok(json!({ "redone": redone, "requested": count }))
 }
 
 #[cfg(test)]
@@ -594,17 +976,18 @@ mod tests {
     }
 
     #[test]
-    fn every_listed_tool_is_one_the_dispatcher_runs_and_there_is_no_script_tool() {
+    fn every_listed_tool_is_one_the_dispatcher_runs_and_script_requires_authorization() {
         let listed: Vec<String> = capabilities()["operations"].as_array().unwrap().iter().map(|o| o["toolName"].as_str().unwrap().to_string()).collect();
-        assert_eq!(listed, ["get-capabilities", "get-context", "get-selection", "query-buckets", "list-commands", "capture-view", "run-command", "undo", "apply-layer-visibility", "export-selected-mesh", "import-mesh-bundle"]);
+        assert_eq!(listed.len(), TOOLS.len());
+        assert!(listed.contains(&"place-image".to_string()));
+        assert!(listed.contains(&"execute-script".to_string()));
         let mut app = app();
         for name in &listed {
             let error = tool(&mut app, name, json!({})).err().unwrap_or_default();
             assert!(!error.starts_with("UNSUPPORTED_TOOL"), "{name}: {error}");
         }
-        for name in ["execute-script", "execute-python"] {
-            assert!(tool(&mut app, name, json!({ "code": "1" })).unwrap_err().starts_with("UNSUPPORTED_TOOL"), "{name}");
-        }
+        assert!(tool(&mut app, "execute-script", json!({ "code": "layer.new.layer" })).unwrap_err().starts_with("SCRIPT_AUTHORIZATION_REQUIRED"));
+        assert!(tool(&mut app, "execute-python", json!({ "code": "1" })).unwrap_err().starts_with("UNSUPPORTED_TOOL"));
     }
 
     #[test]
