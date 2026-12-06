@@ -238,7 +238,7 @@ fn serve(ctx: &egui::Context, link: &Link, tx: &SyncSender<ControlRequest>, root
             "auth:required" if !signed_in => send(&mut socket, wire::envelope("auth", json!({ "token": bridge.token })))?,
             "auth:success" if !signed_in => {
                 signed_in = true;
-                client_id = payload["clientId"].as_str().unwrap_or_default().to_string();
+                client_id = payload["sessionId"].as_str().unwrap_or_default().to_string();
                 link.connected(bridge.port, bridge.desktop_version.clone());
                 ctx.request_repaint();
             }
@@ -418,12 +418,13 @@ mod tests {
         assert_eq!(result["result"]["asked"], json!({ "name": "get-context", "parameters": { "a": 1 }, "expectedRuntimeDocumentId": "doc:7" }));
         assert_eq!(link.snapshot().last_tool.as_deref(), Some("get-context"));
 
-        // This program runs no scripts: an authorization Studio attached is not passed to the app.
+        // A script's authorization reaches the app with this request's id and this connection's
+        // (the `sessionId` of Studio's auth:success), which the grant's targetClientId must name.
         let grant = json!({ "enabled": true, "requestId": "r-s", "targetClientId": "client-7", "runtimeDocumentId": "d", "expiresAtUnixMs": 1 });
         say(&mut studio, "cad:execute-tool", json!({ "toolName": "execute-script", "requestId": "r-s", "parameters": { "code": "1" }, "scriptAuthorization": grant }));
         assert_eq!(hear(&mut studio).0, "cad:tool-started");
         let asked = hear(&mut studio).1["result"]["asked"].clone();
-        assert_eq!(asked, json!({ "name": "execute-script", "parameters": { "code": "1" } }));
+        assert_eq!((asked["requestId"].clone(), asked["clientId"].clone(), asked["scriptAuthorization"].clone()), (json!("r-s"), json!("client-7"), grant));
 
         // A tool name that is not one answers as a failure; a data request is declined, not ignored.
         say(&mut studio, "cad:execute-tool", json!({ "toolName": "../x", "requestId": "r-2" }));
