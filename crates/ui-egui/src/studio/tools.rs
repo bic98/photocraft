@@ -61,7 +61,7 @@ pub const TOOLS: &[Tool] = &[
         "list-commands",
         "system",
         "PAULGA Photo's command catalog for `run-command`: id, label and the JSON parameters each takes.",
-        &[("filter", "string", "Only commands whose id, label or keywords contain this text."), ("limit", "integer", "Most commands returned (default 60).")],
+        &[("filter", "string", "Only commands whose id, label or keywords contain this text."), ("limit", "integer", "Most commands returned (default 60, at most 5000).")],
     ),
     read(
         "capture-view",
@@ -96,7 +96,7 @@ pub const TOOLS: &[Tool] = &[
         "Save or export the active document to a file path (.pcraft, .png, .jpg, .webp, .psd, .pdf, etc.).",
         &[
             ("path", "string", "Destination file path (optional when saving an already-saved document)."),
-            ("quality", "number", "Optional quality setting for lossy formats."),
+            ("quality", "number", "JPEG quality, 0 to 12."),
         ],
     ),
     change(
@@ -129,7 +129,7 @@ pub const TOOLS: &[Tool] = &[
         "create-layer",
         "layer",
         "low",
-        "Create a new pixel layer, group, or solid-color fill layer.",
+        "Create a new pixel layer, group, or solid-color fill layer. A fill layer given a name, opacity or blend mode takes two undo steps.",
         &[
             ("kind", "string", "`pixel` (default), `group`, or `solidColor`."),
             ("name", "string", "Optional layer name."),
@@ -157,20 +157,21 @@ pub const TOOLS: &[Tool] = &[
             ("opacity", "number", "Opacity (0..100)."),
             ("fill", "number", "Fill opacity (0..100)."),
             ("blend", "string", "Blend mode."),
+            ("locked", "boolean", "Lock or unlock the layer."),
         ],
     ),
     change(
         "transform-layer",
         "object",
         "medium",
-        "Move, scale, or rotate the active layer.",
+        "Move, scale or rotate a layer, about its center.",
         &[
             ("layer", "string", "Optional layer id or name."),
             ("dx", "number", "Horizontal offset in pixels."),
             ("dy", "number", "Vertical offset in pixels."),
-            ("scaleX", "number", "Horizontal scale factor or percent."),
-            ("scaleY", "number", "Vertical scale factor or percent."),
-            ("rotation", "number", "Rotation angle in degrees."),
+            ("scaleX", "number", "Horizontal scale in percent (100 keeps the size); 10 or less is a factor, so 1.5 is 150 percent."),
+            ("scaleY", "number", "Vertical scale, as `scaleX`."),
+            ("rotation", "number", "Rotation in degrees, clockwise."),
         ],
     ),
     change(
@@ -284,6 +285,10 @@ const REFUSED: &[&str] = &[
 /// code; listing the installed ones does not.
 const PLUGIN_PREFIX: &str = "plugin.";
 const PLUGIN_LIST: &str = "plugin.list";
+/// The commands that add a filter as a layer of its own (`layer.newFilterLayer.blur.gaussianBlur`).
+const FILTER_LAYER_PREFIX: &str = "layer.newFilterLayer.";
+/// The most commands one list-commands answer holds: more than PAULGA Photo has (1,138 in 0.26.0), so that all can be read.
+const MAX_LISTED: u64 = 5000;
 
 /// Preference sections that name scripts to run or plug-ins to load.
 const REFUSED_PREFS: &[&str] = &["scriptevents", "plugins"];
@@ -357,7 +362,7 @@ pub fn call(app: &mut PhotocraftApp, params: &Value) -> Result<Value, String> {
     }
     if tool.access == Access::Script {
         let open = app.studio.as_ref().map(|link| link.snapshot().document.runtime_id);
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+        let now = web_time::SystemTime::now().duration_since(web_time::SystemTime::UNIX_EPOCH).map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
         authorize(params, open.as_deref(), now)?;
     }
     if tool.access != Access::Read
@@ -383,19 +388,27 @@ fn run(app: &mut PhotocraftApp, name: &str, p: &Value) -> Result<Value, String> 
         "list-commands" => commands(app, p),
         "capture-view" => capture(app, p),
         "new-document" => run_command_inner(app, "file.new", p.clone()),
-        "open-document" => run_command_inner(app, "file.open", p.clone()),
-        "save-document" => {
-            let cmd = if p.get("path").and_then(Value::as_str).is_some() { "file.saveACopy" } else { "file.save" };
-            run_command_inner(app, cmd, p.clone())
-        }
+        "open-document" => open_document(app, p),
+        "save-document" if p.get("path").is_some_and(|path| !path.is_null()) => run_command_inner(app, "file.saveACopy", p.clone()),
+        "save-document" => save_own_file(app),
         "place-image" => {
             let cmd = if p.get("linked").and_then(Value::as_bool) == Some(true) { "file.placeLinked" } else { "file.placeEmbedded" };
-            run_command_inner(app, cmd, p.clone())
+            let mut params = p.clone();
+            take(&mut params, "linked");
+            run_command_inner(app, cmd, params)
         }
         "select" => select_tool(app, p),
         "create-layer" => create_layer(app, p),
-        "delete-layers" => run_command_inner(app, "layer.delete", p.clone()),
-        "set-layer-props" => run_command_inner(app, "layer.setProps", p.clone()),
+        "delete-layers" => {
+            let params = with_layer_id(app, p)?;
+            run_command_inner(app, "layer.delete", params)
+        }
+        "set-layer-props" => {
+            let mut params = with_layer_id(app, p)?;
+            percent_to_unit(&mut params, "opacity")?;
+            percent_to_unit(&mut params, "fill")?;
+            run_command_inner(app, "layer.setProps", params)
+        }
         "transform-layer" => transform_layer(app, p),
         "add-text" => run_command_inner(app, "type.create", p.clone()),
         "apply-filter" => apply_filter(app, p),
@@ -648,9 +661,9 @@ fn refusal(id: &str, params: &Value) -> Option<&'static str> {
 
 fn commands(app: &mut PhotocraftApp, p: &Value) -> Result<Value, String> {
     let filter = p.get("filter").and_then(Value::as_str).unwrap_or("").trim();
-    let limit = p.get("limit").and_then(Value::as_u64).unwrap_or(60).clamp(1, 1000) as usize;
+    let limit = p.get("limit").and_then(Value::as_u64).unwrap_or(60).clamp(1, MAX_LISTED) as usize;
     let all = app.session.execute("command.list", json!({})).map_err(|e| e.to_string())?;
-    let matching: Vec<&Value> = all
+    let mut matching: Vec<&Value> = all
         .as_array()
         .map(|list| {
             list.iter()
@@ -659,6 +672,8 @@ fn commands(app: &mut PhotocraftApp, p: &Value) -> Result<Value, String> {
                 .collect()
         })
         .unwrap_or_default();
+    // A filter layer's command carries the filter's own name and comes before it: the filter itself goes first.
+    matching.sort_by_key(|c| c["id"].as_str().is_some_and(|id| id.starts_with(FILTER_LAYER_PREFIX)));
     let listed: Vec<Value> = matching
         .iter()
         .take(limit)
@@ -759,6 +774,40 @@ fn capture(app: &mut PhotocraftApp, p: &Value) -> Result<Value, String> {
     Ok(shot)
 }
 
+/// Runs a command the window has and the engine does not (File › Open, File › Save). The caller rules out what would
+/// make it ask the person something.
+fn run_window_command(app: &mut PhotocraftApp, id: &str, params: Value) -> Result<Value, String> {
+    if !crate::menus::allows(app, &craft::keymap::CommandRef::new(id)) {
+        return Err(format!("CAD_BUSY: {id} is unavailable in PAULGA Photo while a dialog is open"));
+    }
+    let ctx = app.ctx().clone();
+    let previous = std::mem::replace(&mut app.programmatic_playback, true);
+    let result = crate::menus::invoke(app, &ctx, id, params);
+    app.programmatic_playback = previous;
+    Ok(json!({ "command": id, "result": result? }))
+}
+
+/// Without a path File › Open shows the file dialog, which nobody asked for here.
+fn open_document(app: &mut PhotocraftApp, p: &Value) -> Result<Value, String> {
+    let path = p.get("path").and_then(Value::as_str).filter(|path| !path.trim().is_empty()).ok_or("open-document needs `path`")?;
+    run_window_command(app, "file.open", json!({ "path": path }))
+}
+
+/// Saves the document over its own file, where File › Save would do it without asking the person anything.
+fn save_own_file(app: &mut PhotocraftApp) -> Result<Value, String> {
+    let state = app.session.active().ok_or("NO_DOCUMENT: no document is open in PAULGA Photo")?;
+    let Some(path) = state.file_to_save() else {
+        return Err("NEEDS_PATH: the document has no file of its own yet; give save-document a `path`".into());
+    };
+    if !photocraft_engine::file_cmds::holds_at(&state.doc, path) {
+        return Err("NEEDS_PATH: the document's own file cannot keep all of it, layers included; give save-document a `path`, such as a .pcraft file".into());
+    }
+    if app.own_file_moved_on() {
+        return Err("FILE_CHANGED: another program changed the document's file since it was opened; give save-document another `path`".into());
+    }
+    run_window_command(app, "file.save", json!({}))
+}
+
 fn run_command_inner(app: &mut PhotocraftApp, id: &str, params: Value) -> Result<Value, String> {
     if let Some(why) = refusal(id, &params) {
         return Err(format!("COMMAND_REFUSED: PAULGA Studio does not run {id} through run-command: {why}"));
@@ -796,29 +845,117 @@ fn select_tool(app: &mut PhotocraftApp, p: &Value) -> Result<Value, String> {
     if let Some(rect) = p.get("rect").and_then(Value::as_array).filter(|a| a.len() == 4) {
         return run_command_inner(app, "select.rect", json!({ "x": rect[0], "y": rect[1], "width": rect[2], "height": rect[3] }));
     }
-    if let Some(layer) = p.get("layer").or_else(|| p.get("ids").and_then(Value::as_array).and_then(|a| a.first())) {
-        let resolved = layer.as_str().and_then(|s| s.strip_prefix("layer:")).and_then(|id| id.parse::<u64>().ok()).map(|id| json!(id)).unwrap_or_else(|| layer.clone());
-        return run_command_inner(app, "layer.select", json!({ "layer": resolved }));
+    if let Some(ids) = p.get("ids").and_then(Value::as_array).filter(|ids| !ids.is_empty()) {
+        let layers = ids.iter().map(|id| layer_id(app, id)).collect::<Result<Vec<_>, _>>()?;
+        return run_command_inner(app, "layer.select", json!({ "layers": layers }));
+    }
+    if let Some(layer) = p.get("layer").filter(|layer| !layer.is_null()) {
+        let layer = layer_id(app, layer)?;
+        return run_command_inner(app, "layer.select", json!({ "layer": layer }));
     }
     Err("select needs `layer`, `ids`, `rect`, `all: true`, or `clear: true`".into())
 }
 
-fn create_layer(app: &mut PhotocraftApp, p: &Value) -> Result<Value, String> {
-    let kind = p.get("kind").and_then(Value::as_str).unwrap_or("pixel");
-    let cmd = match kind {
-        "group" => "layer.new.group",
-        "solidColor" | "fill" => "layer.newFillLayer.solidColor",
-        _ => "layer.new.layer",
-    };
-    run_command_inner(app, cmd, p.clone())
+/// Remove `key` from `params` and return its value; `None` when it is missing or null.
+fn take(params: &mut Value, key: &str) -> Option<Value> {
+    params.as_object_mut()?.remove(key).filter(|value| !value.is_null())
 }
 
-fn transform_layer(app: &mut PhotocraftApp, p: &Value) -> Result<Value, String> {
-    if p.get("scaleX").is_some() || p.get("scaleY").is_some() || p.get("rotation").is_some() {
-        run_command_inner(app, "edit.freeTransform", p.clone())
-    } else {
-        run_command_inner(app, "layer.translate", p.clone())
+/// The layer a tool parameter names: an id, a bucket id (`layer:<id>`) or a layer's name (any case). The engine's
+/// commands take the id alone.
+fn layer_id(app: &mut PhotocraftApp, layer: &Value) -> Result<u64, String> {
+    if let Some(id) = layer.as_u64() {
+        return Ok(id);
     }
+    let wanted = layer.as_str().map(str::trim).filter(|name| !name.is_empty()).ok_or("a layer is named by its id, `layer:<id>` or its name")?;
+    let document = inspect(app).ok_or("NO_DOCUMENT: no document is open in PAULGA Photo")?;
+    let layers: Vec<(u64, String)> =
+        layers_of(&document).into_iter().filter_map(|(layer, ..)| Some((layer.get("id")?.as_u64()?, layer.get("name")?.as_str()?.to_string()))).collect();
+    let named = |same: &dyn Fn(&str) -> bool| layers.iter().find(|(_, name)| same(name)).map(|(id, _)| *id);
+    let by_id = wanted.strip_prefix("layer:").unwrap_or(wanted).parse::<u64>().ok().filter(|id| layers.iter().any(|(layer, _)| layer == id));
+    named(&|name| name == wanted).or(by_id).or_else(|| named(&|name| name.eq_ignore_ascii_case(wanted))).ok_or_else(|| format!("NO_LAYER: no layer `{wanted}`"))
+}
+
+/// `p` with its `layer` as the id the engine's commands take. Without one the command takes the selected layers.
+fn with_layer_id(app: &mut PhotocraftApp, p: &Value) -> Result<Value, String> {
+    let mut params = p.clone();
+    if let Some(layer) = take(&mut params, "layer") {
+        params["layer"] = json!(layer_id(app, &layer)?);
+    }
+    Ok(params)
+}
+
+/// The tools take opacities in percent, the layer commands 0 to 1.
+fn percent_to_unit(params: &mut Value, key: &str) -> Result<(), String> {
+    if let Some(value) = take(params, key) {
+        let percent = value.as_f64().filter(|v| (0.0..=100.0).contains(v)).ok_or_else(|| format!("`{key}` is a percentage, 0 to 100, not {value}"))?;
+        params[key] = json!(percent / 100.0);
+    }
+    Ok(())
+}
+
+fn create_layer(app: &mut PhotocraftApp, p: &Value) -> Result<Value, String> {
+    let mut params = p.clone();
+    let kind = take(&mut params, "kind");
+    match kind.as_ref().map_or(Some("pixel"), Value::as_str) {
+        Some("pixel") => {
+            percent_to_unit(&mut params, "opacity")?;
+            if let Some(blend) = take(&mut params, "blend") {
+                params["mode"] = blend;
+            }
+            run_command_inner(app, "layer.new.layer", params)
+        }
+        // A group's opacity is a percentage in the command too.
+        Some("group") => {
+            if let Some(blend) = take(&mut params, "blend") {
+                params["mode"] = blend;
+            }
+            run_command_inner(app, "layer.new.group", params)
+        }
+        // The fill command takes the colour alone: the rest are properties of the layer it made.
+        Some("solidColor" | "fill") => {
+            percent_to_unit(&mut params, "opacity")?;
+            let mut props = json!({});
+            for key in ["name", "opacity", "blend"] {
+                if let Some(value) = take(&mut params, key) {
+                    props[key] = value;
+                }
+            }
+            let made = run_command_inner(app, "layer.newFillLayer.solidColor", params)?;
+            if props.as_object().is_some_and(|props| !props.is_empty()) {
+                props["layer"] = made["result"]["layer"].clone();
+                run_command_inner(app, "layer.setProps", props)?;
+            }
+            Ok(made)
+        }
+        _ => Err(format!("create-layer `kind` is `pixel`, `group` or `solidColor`, not {}", kind.unwrap_or_default())),
+    }
+}
+
+/// A move alone is Layer › move (whole pixels); a scale or a rotation is one Free Transform.
+fn transform_layer(app: &mut PhotocraftApp, p: &Value) -> Result<Value, String> {
+    let mut params = with_layer_id(app, p)?;
+    let number = |params: &mut Value, key: &str| match take(params, key) {
+        None => Ok(None),
+        Some(value) => value.as_f64().map(Some).ok_or_else(|| format!("`{key}` is a number, not {value}")),
+    };
+    let (dx, dy) = (number(&mut params, "dx")?, number(&mut params, "dy")?);
+    let (scale_x, scale_y, rotation) = (number(&mut params, "scaleX")?, number(&mut params, "scaleY")?, number(&mut params, "rotation")?);
+    if scale_x.is_none() && scale_y.is_none() && rotation.is_none() {
+        if dx.is_none() && dy.is_none() {
+            return Err("transform-layer needs `dx`, `dy`, `scaleX`, `scaleY` or `rotation`".into());
+        }
+        params["dx"] = json!(dx.unwrap_or(0.0).round() as i64);
+        params["dy"] = json!(dy.unwrap_or(0.0).round() as i64);
+        return run_command_inner(app, "layer.translate", params);
+    }
+    let percent = |scale: f64| if scale.abs() <= 10.0 { scale * 100.0 } else { scale };
+    for (key, value) in [("dx", dx), ("dy", dy), ("scaleX", scale_x.map(percent)), ("scaleY", scale_y.map(percent)), ("rotate", rotation)] {
+        if let Some(value) = value {
+            params[key] = json!(value);
+        }
+    }
+    run_command_inner(app, "edit.transform", params)
 }
 
 fn apply_filter(app: &mut PhotocraftApp, p: &Value) -> Result<Value, String> {
@@ -831,12 +968,13 @@ fn apply_filter(app: &mut PhotocraftApp, p: &Value) -> Result<Value, String> {
 fn apply_adjustment(app: &mut PhotocraftApp, p: &Value) -> Result<Value, String> {
     let raw = p.get("adjustment").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).ok_or("apply-adjustment needs `adjustment`")?;
     let as_layer = p.get("asLayer").and_then(Value::as_bool).unwrap_or(false);
-    let id = if raw.contains('.') {
-        raw.to_string()
+    let name = raw.strip_prefix("image.adjustments.").unwrap_or(raw);
+    let id = if name.contains('.') {
+        name.to_string()
     } else if as_layer {
-        format!("layer.newAdjustmentLayer.{raw}")
+        format!("layer.newAdjustmentLayer.{name}")
     } else {
-        format!("image.adjustments.{raw}")
+        format!("image.adjustments.{name}")
     };
     let params = p.get("params").filter(|v| v.is_object()).cloned().unwrap_or_else(|| json!({}));
     run_command_inner(app, &id, params)
@@ -1002,6 +1140,102 @@ mod tests {
         assert!(tool(&mut app, "run-command", json!({ "command": "help.about" })).unwrap_err().starts_with("COMMAND_UNKNOWN"), "a window command may open a dialog");
     }
 
+    /// Every parameter the short tools advertise reaches a command that takes it: the engine refuses a name or a range
+    /// that is not its own.
+    #[test]
+    fn the_short_tools_take_every_parameter_they_advertise() {
+        fn layer(app: &mut PhotocraftApp, name: &str) -> Value {
+            let document = inspect(app).unwrap();
+            layers_of(&document).into_iter().find(|(layer, ..)| layer["name"] == name).unwrap_or_else(|| panic!("no layer {name}")).0.clone()
+        }
+        let near = |value: &Value, wanted: f64| assert!((value.as_f64().unwrap() - wanted).abs() < 1e-3, "{value} is not {wanted}");
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| dir.path().join(name).to_str().unwrap().to_string();
+        let mut app = app();
+        let app = &mut app;
+        tool(app, "new-document", json!({ "width": 40, "height": 30, "resolution": 144, "name": "Board", "background": "#336699" })).unwrap();
+
+        tool(app, "create-layer", json!({ "kind": "pixel", "name": "Paint", "opacity": 50, "blend": "Multiply" })).unwrap();
+        near(&layer(app, "Paint")["opacity"], 0.5);
+        tool(app, "create-layer", json!({ "kind": "group", "name": "Set", "opacity": 40, "blend": "Multiply" })).unwrap();
+        near(&layer(app, "Set")["opacity"], 0.4);
+        tool(app, "create-layer", json!({ "kind": "solidColor", "name": "Red", "color": "#ff0000", "opacity": 25, "blend": "Screen" })).unwrap();
+        near(&layer(app, "Red")["opacity"], 0.25);
+        assert!(tool(app, "create-layer", json!({ "kind": "vector" })).unwrap_err().contains("`kind`"));
+
+        // A layer by its name, its bucket id and its number.
+        tool(app, "set-layer-props", json!({ "layer": "red", "name": "Tint", "visible": false, "opacity": 80, "fill": 60, "blend": "Normal", "locked": false })).unwrap();
+        let tint = layer(app, "Tint");
+        near(&tint["opacity"], 0.8);
+        assert_eq!(tint["visible"], false);
+        assert!(tool(app, "set-layer-props", json!({ "layer": "Tint", "opacity": 180 })).unwrap_err().contains("0 to 100"));
+        assert!(tool(app, "set-layer-props", json!({ "layer": "Nobody", "opacity": 10 })).unwrap_err().starts_with("NO_LAYER"));
+        let (paint, set) = (layer(app, "Paint")["id"].as_u64().unwrap(), layer(app, "Set")["id"].as_u64().unwrap());
+        tool(app, "select", json!({ "ids": [format!("layer:{paint}"), set] })).unwrap();
+        assert_eq!(selection(app)["selectedIds"].as_array().unwrap().len(), 2, "every id is selected");
+        tool(app, "select", json!({ "layer": "Paint" })).unwrap();
+        assert_eq!(selection(app)["selectedIds"], json!([format!("layer:{paint}")]));
+
+        tool(app, "select", json!({ "rect": [4, 4, 10, 6] })).unwrap();
+        app.run("edit.fill", json!({ "contents": "black" })).unwrap();
+        tool(app, "select", json!({ "clear": true })).unwrap();
+        let bounds = |app: &mut PhotocraftApp| {
+            let bounds = layer(app, "Paint")["bounds"].clone();
+            (0..4).map(|i| bounds[i].as_f64().unwrap().round() as i64).collect::<Vec<_>>()
+        };
+        let start = bounds(app);
+        tool(app, "transform-layer", json!({ "layer": "Paint", "dx": 3, "dy": 2 })).unwrap();
+        assert_eq!(bounds(app)[..2], [start[0] + 3, start[1] + 2]);
+        tool(app, "transform-layer", json!({ "layer": format!("layer:{paint}"), "dx": -3, "dy": -2, "scaleX": 2, "scaleY": 200, "rotation": 0 })).unwrap();
+        assert_ne!(bounds(app), start, "the layer is scaled");
+        assert!(tool(app, "transform-layer", json!({ "layer": "Paint" })).is_err());
+
+        tool(app, "add-text", json!({ "text": "Hi", "x": 5, "y": 20, "size": 8, "color": "#112233" })).unwrap();
+        tool(app, "select", json!({ "layer": "Paint" })).unwrap();
+        tool(app, "apply-filter", json!({ "filter": "blur.gaussianBlur", "params": { "radius": 1 } })).unwrap();
+        tool(app, "apply-filter", json!({ "filter": "filter.sharpen.unsharpMask", "params": {} })).unwrap();
+        tool(app, "apply-adjustment", json!({ "adjustment": "image.adjustments.invert" })).unwrap();
+        let before = layer_count(app);
+        tool(app, "apply-adjustment", json!({ "adjustment": "image.adjustments.levels", "asLayer": true, "params": {} })).unwrap();
+        tool(app, "apply-adjustment", json!({ "adjustment": "curves", "asLayer": true })).unwrap();
+        assert_eq!(layer_count(app), before + 2, "asLayer makes a layer whichever way the adjustment is named");
+        tool(app, "delete-layers", json!({ "layer": "Tint" })).unwrap();
+        assert_eq!(layer_count(app), before + 1);
+
+        tool(app, "save-document", json!({ "path": path("board.jpg"), "quality": 10 })).unwrap();
+        tool(app, "save-document", json!({ "path": path("board.pcraft") })).unwrap();
+        tool(app, "place-image", json!({ "path": path("board.jpg"), "scale": 50, "center": [20, 15], "linked": false })).unwrap();
+        tool(app, "place-image", json!({ "path": path("board.jpg"), "fit": true, "linked": true })).unwrap();
+        assert_eq!(layer_count(app), before + 3);
+        tool(app, "open-document", json!({ "path": path("board.pcraft") })).unwrap();
+        assert_eq!(layer_count(app), before + 1);
+    }
+
+    /// File › Open and File › Save are the window's commands, not the engine's: the tools reach them, and never by way
+    /// of a dialog.
+    #[test]
+    fn a_document_opens_and_saves_over_its_own_file_without_a_dialog() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("board.pcraft").to_str().unwrap().to_string();
+        let mut app = app();
+        assert!(tool(&mut app, "open-document", json!({})).unwrap_err().contains("`path`"));
+        assert!(tool(&mut app, "save-document", json!({})).unwrap_err().starts_with("NEEDS_PATH"), "a new document has no file");
+        tool(&mut app, "save-document", json!({ "path": path })).unwrap();
+
+        tool(&mut app, "open-document", json!({ "path": path })).unwrap();
+        let before = layer_count(&mut app);
+        tool(&mut app, "create-layer", json!({ "name": "Added" })).unwrap();
+        assert!(app.session.active().unwrap().is_dirty());
+        tool(&mut app, "save-document", json!({})).unwrap();
+        assert!(!app.session.active().unwrap().is_dirty());
+        let mut again = super::tests::app();
+        tool(&mut again, "open-document", json!({ "path": path })).unwrap();
+        assert_eq!(layer_count(&mut again), before + 1, "the file holds the added layer");
+
+        assert!(tool(&mut app, "open-document", json!({ "path": dir.path().join("none.pcraft").to_str().unwrap() })).is_err());
+        assert!(app.framework.dialogs.open_dialogs().is_empty(), "nothing is asked");
+    }
+
     #[test]
     fn mesh_bundle_round_trips_canvas_and_imports_cad_curves() {
         let mut src = app();
@@ -1084,7 +1318,8 @@ mod tests {
             assert!(error.starts_with("COMMAND_REFUSED"), "{command}: {error}");
         }
         assert_eq!(layer_count(&mut app), before);
-        let listed = tool(&mut app, "list-commands", json!({ "limit": 1000 })).unwrap();
+        let listed = tool(&mut app, "list-commands", json!({ "limit": MAX_LISTED })).unwrap();
+        assert_eq!(listed["returned"], listed["count"], "every command can be read");
         let ids: Vec<&str> = listed["commands"].as_array().unwrap().iter().filter_map(|c| c["id"].as_str()).collect();
         assert!(ids.contains(&"layer.new.layer") && ids.contains(&"plugin.list"));
         for id in ["actions.play", "plugin.install", "file.scripts.browse"] {

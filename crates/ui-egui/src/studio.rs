@@ -112,7 +112,7 @@ pub struct Link {
 
 impl Link {
     pub fn new(wanted: bool) -> Arc<Self> {
-        let started = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+        let started = web_time::SystemTime::now().duration_since(web_time::SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis());
         let link = Link {
             state: Mutex::new(State { wanted, ..State::default() }),
             process: format!("{}-{started}", std::process::id()),
