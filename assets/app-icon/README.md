@@ -20,14 +20,13 @@ The PhotoCraft icon these files replaced is in the repository history.
 ## Files
 
 - `paulga-logo.svg`: the mark as supplied (160-unit square, no rounding).
-- `photocraft.svg`, `photocraft-small.svg`: the mark on the rounded 512-unit tile; the second is
-  also the hicolor scalable icon.
+- `photocraft.svg`, `photocraft-small.svg`: the mark clipped to the rounded 512-unit tile.
 - `photocraft-1024.png`: 1024 px render on the macOS grid.
 - `photocraft.icns`: macOS bundle icon (`CFBundleIconFile`).
 - `photocraft.ico`: Windows icon, 16–256 px, embedded in the `.exe` by `apps/photocraft/build.rs`.
 - `hicolor/<size>/apps/ai.storyteller.photocraft.png` (16–512) and `hicolor/scalable/...svg`:
-  Linux icon theme. The scalable icon is the vector tile itself: its few short paths are ones
-  QtSvg draws whole.
+  Linux icon theme. The scalable icon draws the tile as a rounded rectangle, without the clip:
+  QtSvg does not clip.
 
 The app also sets the window icon and Wayland app ID at runtime (`apps/photocraft/src/app_icon.rs`,
 `main.rs`). On Windows the taskbar shows the icon of the Start Menu shortcut that launches the
