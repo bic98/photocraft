@@ -57,6 +57,33 @@ jobs:
           rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc
           rustup default stable
 
+      # The fonts and translations the program embeds, at the commits release.yml and craft-i18n.rev name.
+      # Without them it builds, but some glyphs are missing and every language shows English.
+      - name: Fonts and translations to embed
+        id: embed
+        shell: pwsh
+        run: |
+          $fonts = (Select-String -Path .github/workflows/release.yml -Pattern 'craft-fonts-ref:\s*([0-9a-f]{40})' | Select-Object -First 1).Matches[0].Groups[1].Value
+          $i18n = (Get-Content -Raw craft-i18n.rev).Trim()
+          if ($fonts -notmatch '^[0-9a-f]{40}$') { throw 'no craft-fonts-ref in release.yml' }
+          if ($i18n -notmatch '^[0-9a-f]{40}$') { throw 'craft-i18n.rev is not a commit' }
+          "fonts=$fonts" >> $env:GITHUB_OUTPUT
+          "i18n=$i18n" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/checkout@v4
+        with:
+          repository: storytold/craft-fonts
+          ref: ${{ steps.embed.outputs.fonts }}
+          path: craft-fonts
+          persist-credentials: false
+
+      - uses: actions/checkout@v4
+        with:
+          repository: storytold/craft-i18n
+          ref: ${{ steps.embed.outputs.i18n }}
+          path: craft-i18n
+          persist-credentials: false
+
       - uses: Swatinem/rust-cache@v2
 
       - name: WiX
@@ -68,6 +95,10 @@ jobs:
       - name: Build and package
         shell: pwsh
         env:
+          CRAFT_FONTS_DIR: ${{ github.workspace }}\craft-fonts
+          CRAFT_FONTS_REQUIRED: '1'
+          CRAFT_I18N_DIR: ${{ github.workspace }}\craft-i18n
+          CRAFT_I18N_REQUIRED: '1'
           WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
           WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
         run: pwsh packaging/windows/package.ps1 -Arch x64
