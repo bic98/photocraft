@@ -13,17 +13,18 @@
     "kind": "code-generated render of the owner's mark",
     "original_palette": {
       "field": "#000000",
-      "mark": "#ffffff"
+      "mark": "#ffffff",
+      "piece": "#4FC3F7"
     },
     "nightly_background": "#22395d",
     "transform": "Draw the mark's rectangles and ellipses at 4096 px with the black field replaced by the nightly background, clip to the rounded tile (rx 112 of 512), scale down with Lanczos to each size; Mac sizes pad the tile to 824/1024. PNG frames packed into ICO and ICNS. No crescent, letter or badge.",
-    "tool": "Python 3.14, Pillow 12.3"
+    "tool": "Python 3, Pillow 13.0.0"
   },
   "outputs": {
-    "assets/app-icon/photocraft-nightly.png": "b44014b52e576e9bb08ae27dea5a323e32678f3caabdfcdd92fe411062d58ccd",
-    "assets/app-icon/photocraft-nightly.ico": "6732ab26b8820b910bff0ada782bd5af5f5ba1ae93865a6000a3360e8ec7317b",
-    "assets/app-icon/photocraft-nightly-1024.png": "ed6cb4b97172a947b828a80e5e2d6cc6ef337688560a327051e7978d532b3f3f",
-    "assets/app-icon/photocraft-nightly.icns": "80fa768f13c5aaa1133f82b790711ee65486500ab0f4b2dbf3d0203e1d0cd628"
+    "assets/app-icon/photocraft-nightly.png": "a5f454cfc2b39db487c5715278c07ee1a4dec3cd3f073c2c7ef990b201cdbb05",
+    "assets/app-icon/photocraft-nightly.ico": "6be4bdeb16c78004087065d7f0610b72d26e55644145ebde10e42f621fc4db46",
+    "assets/app-icon/photocraft-nightly-1024.png": "4aa10d24a66c6bfa335ee1e5c35d0bee8966ef650d789af81d8171e870595d93",
+    "assets/app-icon/photocraft-nightly.icns": "7509f6666a12a0d1ed1f37e1f4e5a817eea87e66b6163594d0cdecc4fcee6312"
   },
   "ico_frame_sizes": [
     16,

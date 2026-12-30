@@ -1,7 +1,8 @@
 # PAULGA Photo app icon
 
-The **PAULGA mark**: the white "P" built from rounded bars on a black field
-(`paulga-logo.svg`, PAULGA's own work). The same mark is the app icon of the other PAULGA products.
+The **PAULGA mark**: the "P" built from rounded bars on a black field (`paulga-logo.svg`, PAULGA's
+own work). The other PAULGA products use the same mark; this program's icon has its middle piece in
+light blue (`#4FC3F7`).
 
 ## Geometry
 
@@ -25,9 +26,8 @@ The PhotoCraft icon these files replaced is in the repository history.
 - `photocraft.icns`: macOS bundle icon (`CFBundleIconFile`).
 - `photocraft.ico`: Windows icon, 16–256 px, embedded in the `.exe` by `apps/photocraft/build.rs`.
 - `hicolor/<size>/apps/ai.storyteller.photocraft.png` (16–512) and `hicolor/scalable/...svg`:
-  Linux icon theme. The scalable slot wraps the 512 px render (same artwork) because QtSvg drops
-  the trace's 319 KB ink path and draws only the silhouette in Qt-based launchers. The wrapper
-  carries both `href` and `xlink:href` so Qt 5 and Qt 6 renderers load it.
+  Linux icon theme. The scalable icon is the vector tile itself: its few short paths are ones
+  QtSvg draws whole.
 
 The app also sets the window icon and Wayland app ID at runtime (`apps/photocraft/src/app_icon.rs`,
 `main.rs`). On Windows the taskbar shows the icon of the Start Menu shortcut that launches the
@@ -37,7 +37,7 @@ details and tests the `.ico` sizes and the WiX icon references.
 ## How these files were made
 
 The mark is rectangles and ellipses only, so the PNG, ICO and ICNS files were drawn from its
-shapes with Pillow 12.3 at 4096 px, clipped to the rounded tile and scaled down (Lanczos) to each
+shapes with Pillow 13.0 at 4096 px, clipped to the rounded tile and scaled down (Lanczos) to each
 size. `packaging/icons.sh` renders the same set from `photocraft.svg` with `resvg` (plus
 `iconutil` on macOS; the `.ico` is packed by `cargo xtask ico`); it has not been run on these files.
 
