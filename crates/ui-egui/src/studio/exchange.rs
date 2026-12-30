@@ -203,7 +203,7 @@ fn parse_points_2d(val: &Value) -> Vec<[f64; 2]> {
         return Vec::new();
     }
     if arr[0].is_number() {
-        return arr.chunks_exact(3).filter_map(|c| Some([c[0].as_f64()?, c[1].as_f64()?])).collect();
+        return arr.as_chunks::<3>().0.iter().filter_map(|c| Some([c[0].as_f64()?, c[1].as_f64()?])).collect();
     }
     arr.iter()
         .filter_map(|item| {
@@ -288,10 +288,10 @@ pub fn import_mesh_bundle(app: &mut PhotocraftApp, p: &Value) -> Result<Value, S
                     empty += 1;
                     continue;
                 };
-                let verts: Vec<[f64; 2]> = verts_arr.chunks_exact(3).filter_map(|c| Some([c[0].as_f64()?, c[1].as_f64()?])).collect();
+                let verts: Vec<[f64; 2]> = verts_arr.as_chunks::<3>().0.iter().filter_map(|c| Some([c[0].as_f64()?, c[1].as_f64()?])).collect();
                 let indices: Vec<usize> = idx_arr.iter().filter_map(|v| v.as_u64().map(|n| n as usize)).collect();
                 let before = polylines.len();
-                for tri in indices.chunks_exact(3).take(MAX_MESH_TRIANGLES) {
+                for tri in indices.as_chunks::<3>().0.iter().take(MAX_MESH_TRIANGLES) {
                     if let (Some(&a), Some(&b), Some(&c)) = (verts.get(tri[0]), verts.get(tri[1]), verts.get(tri[2])) {
                         polylines.push((vec![a, b, c], true));
                     }

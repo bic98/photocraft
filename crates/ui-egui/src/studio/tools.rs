@@ -819,6 +819,7 @@ fn open_document(app: &mut PhotocraftApp, p: &Value) -> Result<Value, String> {
 
 /// The answer to a tool whose background job ended with `reply`. An open that waits for the person (not enough memory,
 /// a damaged file, a colour profile to choose) ends its job with no document open yet: that is not a success.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn job_answer(reply: &Value) -> Value {
     let waits = |key: &str| reply["result"].get(key).is_some_and(|value| !value.is_null() && *value != json!(false));
     if reply["ok"] == true && ["pendingPreflight", "held", "damaged"].into_iter().any(waits) {
