@@ -40,14 +40,27 @@ impl PhotocraftApp {
         let Some(mut channel) = self.studio_control.take() else { return };
         let settle = settle_ms(ctx.global_style().animation_time);
         while let Some(req) = channel.next_request() {
+            // As for a control request below: a Color panel preference an earlier one changed comes first.
+            crate::color_panel_ui::adopt_outside_change(self);
             let reply = if req.method == "studio.tool" {
                 crate::control::handle(self, ctx, &req)
             } else {
                 crate::control::Reply::from_result(Err(format!("the PAULGA Studio connection runs only studio.tool, not {}", req.method)))
             };
             channel.settle(req, reply, self.document_identity(), settle);
+            self.settle_between_requests();
         }
         self.studio_control = Some(channel);
+    }
+
+    /// No frame runs between two requests: what one changed is settled before the next.
+    fn settle_between_requests(&mut self) {
+        // `ui.set` may have changed the edit target: the next request sees its colours.
+        self.sync_mask_targets();
+        // A request that switched the document ended the comparison, also when the next one switches back.
+        crate::canvas::compare_split::settle(self);
+        // A pattern this one replaced on the Brush is noted before the next.
+        crate::paint_mouse::forget_replaced_reset_pattern(self);
     }
 
     /// Logic phase: finish or expire outstanding captures first, so a request admitted here sees
@@ -82,12 +95,7 @@ impl PhotocraftApp {
             if !waits_on_notice {
                 channel.settle(req, reply, self.document_identity(), settle);
             }
-            // `ui.set` may have changed the edit target: the next request sees its colours.
-            self.sync_mask_targets();
-            // A request that switched the document ended the comparison, also when the next one switches back.
-            crate::canvas::compare_split::settle(self);
-            // No frame runs between two requests: a pattern this one replaced on the Brush is noted before the next.
-            crate::paint_mouse::forget_replaced_reset_pattern(self);
+            self.settle_between_requests();
         }
         self.control = Some(channel);
     }
@@ -195,8 +203,11 @@ impl PhotocraftApp {
 
     /// Job `job` ended: `reply` answers the requests waiting on it.
     pub(crate) fn reply_job(&mut self, job: photocraft_engine::jobs::JobId, reply: &ControlResponse) {
-        for channel in [self.control.as_mut(), self.studio_control.as_mut()].into_iter().flatten() {
+        if let Some(channel) = self.control.as_mut() {
             channel.job_finished(job.0, reply);
+        }
+        if let Some(channel) = self.studio_control.as_mut() {
+            channel.job_finished(job.0, &crate::studio::tools::job_answer(reply));
         }
     }
 

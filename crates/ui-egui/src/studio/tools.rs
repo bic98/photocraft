@@ -790,7 +790,27 @@ fn run_window_command(app: &mut PhotocraftApp, id: &str, params: Value) -> Resul
 /// Without a path File › Open shows the file dialog, which nobody asked for here.
 fn open_document(app: &mut PhotocraftApp, p: &Value) -> Result<Value, String> {
     let path = p.get("path").and_then(Value::as_str).filter(|path| !path.trim().is_empty()).ok_or("open-document needs `path`")?;
-    run_window_command(app, "file.open", json!({ "path": path }))
+    // A file that cannot be there fails here: the window would tell the person in an alert, which holds up the next tool.
+    if let Err(error) = std::fs::metadata(path) {
+        return Err(format!("FILE_NOT_FOUND: {path}: {error}"));
+    }
+    let opened = run_window_command(app, "file.open", json!({ "path": path }))?;
+    // The desktop reads and decodes the file on a worker, and File › Open says so only with the tab it shows: the
+    // answer waits for that job, so the document is there for the next tool.
+    if let Some(job) = app.jobs.focus.filter(|job| app.jobs.opens.iter().any(|open| open.job == *job)) {
+        app.jobs.last_started = Some(job);
+    }
+    Ok(opened)
+}
+
+/// The answer to a tool whose background job ended with `reply`. An open that waits for the person (not enough memory,
+/// a damaged file, a colour profile to choose) ends its job with no document open yet: that is not a success.
+pub(crate) fn job_answer(reply: &Value) -> Value {
+    let waits = |key: &str| reply["result"].get(key).is_some_and(|value| !value.is_null() && *value != json!(false));
+    if reply["ok"] == true && ["pendingPreflight", "held", "damaged"].into_iter().any(waits) {
+        return json!({ "ok": false, "error": "NEEDS_PERSON: PAULGA Photo asks the person a question about this file before it opens" });
+    }
+    reply.clone()
 }
 
 /// Saves the document over its own file, where File › Save would do it without asking the person anything.
@@ -1105,6 +1125,23 @@ mod tests {
         app
     }
 
+    /// [`app`] with the desktop's file services: File › Open and File › Save go through them.
+    fn app_with_files() -> Box<PhotocraftApp> {
+        let mut app = app();
+        app.services.import = Some(Box::new(|name, bytes, opts| {
+            photocraft_io::import_with_options(name, bytes, opts).map(|r| (r.document, r.warnings)).map_err(|e| e.to_string())
+        }));
+        app.services.export = Some(Box::new(|doc, path, _| {
+            photocraft_io::export(doc, path, &Default::default()).map(|r| (r.bytes, r.warnings)).map_err(|e| e.to_string())
+        }));
+        app.services.write = Some(Box::new(|path, bytes| std::fs::write(path, bytes).map_err(|e| e.to_string())));
+        app.services.file_stamp = Some(Box::new(|path| {
+            let meta = std::fs::metadata(path).ok()?;
+            Some(crate::FileStamp { len: meta.len(), modified: meta.modified().ok() })
+        }));
+        app
+    }
+
     fn tool(app: &mut PhotocraftApp, name: &str, parameters: Value) -> Result<Value, String> {
         call(app, &json!({ "name": name, "parameters": parameters }))
     }
@@ -1151,7 +1188,7 @@ mod tests {
         let near = |value: &Value, wanted: f64| assert!((value.as_f64().unwrap() - wanted).abs() < 1e-3, "{value} is not {wanted}");
         let dir = tempfile::tempdir().unwrap();
         let path = |name: &str| dir.path().join(name).to_str().unwrap().to_string();
-        let mut app = app();
+        let mut app = app_with_files();
         let app = &mut app;
         tool(app, "new-document", json!({ "width": 40, "height": 30, "resolution": 144, "name": "Board", "background": "#336699" })).unwrap();
 
@@ -1217,7 +1254,7 @@ mod tests {
     fn a_document_opens_and_saves_over_its_own_file_without_a_dialog() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("board.pcraft").to_str().unwrap().to_string();
-        let mut app = app();
+        let mut app = app_with_files();
         assert!(tool(&mut app, "open-document", json!({})).unwrap_err().contains("`path`"));
         assert!(tool(&mut app, "save-document", json!({})).unwrap_err().starts_with("NEEDS_PATH"), "a new document has no file");
         tool(&mut app, "save-document", json!({ "path": path })).unwrap();
@@ -1228,12 +1265,29 @@ mod tests {
         assert!(app.session.active().unwrap().is_dirty());
         tool(&mut app, "save-document", json!({})).unwrap();
         assert!(!app.session.active().unwrap().is_dirty());
-        let mut again = super::tests::app();
+        let mut again = app_with_files();
         tool(&mut again, "open-document", json!({ "path": path })).unwrap();
         assert_eq!(layer_count(&mut again), before + 1, "the file holds the added layer");
 
+        // Another program wrote the file since: saving over it is refused, not asked about.
+        std::fs::write(&path, b"another program's").unwrap();
+        assert!(tool(&mut app, "save-document", json!({})).unwrap_err().starts_with("FILE_CHANGED"));
+        assert_eq!(std::fs::read(&path).unwrap(), b"another program's");
+
         assert!(tool(&mut app, "open-document", json!({ "path": dir.path().join("none.pcraft").to_str().unwrap() })).is_err());
         assert!(app.framework.dialogs.open_dialogs().is_empty(), "nothing is asked");
+    }
+
+    /// An open that waits for the person opened nothing yet; every other end of a job is passed on as it is.
+    #[test]
+    fn a_file_the_person_is_asked_about_is_not_answered_as_opened() {
+        for result in [json!({ "pendingPreflight": 3 }), json!({ "held": 1, "damaged": false }), json!({ "docId": 4, "damaged": true })] {
+            let answer = job_answer(&json!({ "ok": true, "result": result }));
+            assert!(answer["ok"] == false && answer["error"].as_str().unwrap().starts_with("NEEDS_PERSON"), "{answer}");
+        }
+        for reply in [json!({ "ok": true, "result": { "docId": 4, "damaged": false } }), json!({ "ok": false, "error": "cancelled" })] {
+            assert_eq!(job_answer(&reply), reply);
+        }
     }
 
     #[test]

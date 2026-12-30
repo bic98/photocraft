@@ -216,9 +216,22 @@ pub fn busy(app: &PhotocraftApp) -> Option<&'static str> {
         Some("type is being edited")
     } else if crate::canvas::tools::in_gesture(app) {
         Some("a stroke or drag is in progress")
+    } else if report_times_window(app) {
+        // The active document is the report's test document, not the one the change is meant for.
+        Some("the performance report is timing the window")
     } else {
         None
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn report_times_window(app: &PhotocraftApp) -> bool {
+    crate::perf_report::times_window(app)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn report_times_window(_: &PhotocraftApp) -> bool {
+    false
 }
 
 /// Tell the link which document is open. Cheap; runs every frame and before each tool.

@@ -1207,3 +1207,86 @@ fn windows_cf_dib_transparency_wins_over_opaque_primary_image() {
     assert_eq!(prefer_image_with_transparency(Err("busy".into()), || Some(clear_red())), Ok(Some(clear_red())));
     assert_eq!(prefer_image_with_transparency(Ok(None), || None), Ok(None));
 }
+
+/// Open, save and export as PAULGA Studio asks for them: through the connection's own channel, in the whole app with
+/// the desktop's file services and background jobs. The answer comes when the file is written or the document is open.
+#[test]
+fn the_tools_studio_asks_for_open_save_and_export_files() {
+    use craft::automation::control::ControlRequest;
+    use egui_kittest::Harness;
+
+    let dir = tempfile::tempdir().unwrap();
+    let file = |name: &str| dir.path().join(name).to_str().unwrap().to_string();
+    let settings = craft::settings::SettingsStore::open_with(photocraft_engine::prefs::store_options(Some(&dir.path().join("settings"))));
+    let services = native(
+        None,
+        craft::host::Wake::none(),
+        settings,
+        #[cfg(target_os = "linux")]
+        None,
+    );
+    // The file services are the desktop's own; the clipboard, the mouse and the settings are left alone.
+    let services = Services {
+        import: services.import,
+        export: services.export,
+        save_file: services.save_file,
+        write: services.write,
+        write_new: services.write_new,
+        write_entry: services.write_entry,
+        file_stamp: services.file_stamp,
+        same_file: services.same_file,
+        ..Default::default()
+    };
+    let (requests, rx) = std::sync::mpsc::channel();
+    let mut h = Harness::builder().with_size(egui::vec2(1000.0, 700.0)).with_max_steps(64).build_eframe(|cc| {
+        PhotocraftApp::setup_context(&cc.egui_ctx, Default::default());
+        let mut app = PhotocraftApp::with_context(cc.egui_ctx.clone(), Session::new(), services);
+        app.background_jobs = true;
+        app.with_studio(photocraft_ui_egui::studio::Link::new(false), rx)
+    });
+    let mut tool = |name: &str, parameters: serde_json::Value| -> Result<serde_json::Value, String> {
+        let (request, reply) = ControlRequest::new("studio.tool", json!({ "name": name, "parameters": parameters }));
+        requests.send(request).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let answer = loop {
+            h.step();
+            if let Ok(answer) = reply.try_recv() {
+                break answer;
+            }
+            assert!(std::time::Instant::now() < deadline, "{name} is answered");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        };
+        assert!(!h.state().dialog_open(), "{name} asks the person nothing");
+        if answer["ok"] == true { Ok(answer["result"].clone()) } else { Err(answer["error"].as_str().unwrap_or_default().to_string()) }
+    };
+    let on_disk = |name: &str| photocraft_io::import(name, &std::fs::read(file(name)).unwrap()).unwrap().document;
+
+    tool("new-document", json!({ "width": 40, "height": 30, "background": "#ff0000" })).unwrap();
+    tool("create-layer", json!({ "name": "Paint" })).unwrap();
+    assert!(tool("save-document", json!({})).unwrap_err().starts_with("NEEDS_PATH"));
+
+    // Save to a path: the layered formats keep both layers, the flat ones the picture.
+    for (name, layers) in [("board.pcraft", 2), ("board.psd", 2), ("board.png", 1), ("board.jpg", 1), ("board.webp", 1)] {
+        tool("save-document", json!({ "path": file(name) })).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let saved = on_disk(name);
+        assert_eq!((saved.size.width, saved.size.height, saved.layer_count()), (40, 30, layers), "{name}");
+        let [red, green, blue, _] = photocraft_compose::flatten(&saved).px[0];
+        assert!(red > 0.9 && green < 0.1 && blue < 0.1, "{name} holds the red picture");
+    }
+    tool("save-document", json!({ "path": file("board.pdf") })).unwrap();
+    assert!(std::fs::read(file("board.pdf")).unwrap().starts_with(b"%PDF-"));
+
+    // Open, change and save over the document's own file.
+    for name in ["board.pcraft", "board.psd"] {
+        tool("open-document", json!({ "path": file(name) })).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(tool("query-buckets", json!({})).unwrap()["count"], 2, "{name} is the open document when the tool answers");
+        tool("create-layer", json!({ "name": "Added" })).unwrap();
+        tool("save-document", json!({})).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(on_disk(name).layer_count(), 3, "{name} is written when the tool answers");
+    }
+    for name in ["board.png", "board.jpg"] {
+        tool("open-document", json!({ "path": file(name) })).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(tool("query-buckets", json!({})).unwrap()["count"], 1, "{name}");
+    }
+    assert!(tool("open-document", json!({ "path": file("none.png") })).unwrap_err().starts_with("FILE_NOT_FOUND"));
+}
