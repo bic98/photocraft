@@ -67,7 +67,9 @@ impl ServerHandler for PhotocraftMcp {
     fn get_info(&self) -> ServerConfig {
         let capabilities = ServerCapabilities::builder().enable_tools().enable_resources();
         let capabilities = if matches!(&*self.backend, Backend::Live(_)) { capabilities.enable_tool_list_changed() } else { capabilities };
-        ServerConfig::new(capabilities.build()).with_server_info(Implementation::new("photocraft", env!("CARGO_PKG_VERSION")).with_title("PAULGA Photo")).with_instructions(INSTRUCTIONS)
+        ServerConfig::new(capabilities.build())
+            .with_server_info(Implementation::new("photocraft", env!("CARGO_PKG_VERSION")).with_title("PAULGA Photo"))
+            .with_instructions(INSTRUCTIONS)
     }
 
     async fn list_tools(&self, _: Option<PaginatedRequestParams>, _: RequestContext<RoleServer>) -> Result<ListToolsResult, McpError> {

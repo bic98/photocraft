@@ -1060,7 +1060,9 @@ fn performance_page(rules: &mut BTreeMap<String, SettingRule>) {
     const TOP: &str = "memory and graphics";
     const HISTORY: &str = "History & Cache";
     const OTHERS: &str = "more performance settings";
-    tweak(rules, "performance.memoryUsageMb", |r| r.label("Memory Usage: Let PAULGA Photo Use, Available RAM and Ideal Range").untitled_group(TOP).custom_rows());
+    tweak(rules, "performance.memoryUsageMb", |r| {
+        r.label("Memory Usage: Let PAULGA Photo Use, Available RAM and Ideal Range").untitled_group(TOP).custom_rows()
+    });
     let graphics = if cfg!(target_arch = "wasm32") {
         "Graphics Processor Settings: Use Graphics Processor"
     } else if prefs::is_hidden("performance.gpuAdapter") {

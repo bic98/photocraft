@@ -47,7 +47,11 @@ impl Default for Runtime {
         Self {
             #[cfg(not(target_arch = "wasm32"))]
             updater: UPDATE_CHECK
-                .then(|| stable_updater(crate::os_window::selected_identity(), || craft::update::updater::Updater::new(&crate::UPDATE_APP, photocraft_engine::build_info::VERSION)))
+                .then(|| {
+                    stable_updater(crate::os_window::selected_identity(), || {
+                        craft::update::updater::Updater::new(&crate::UPDATE_APP, photocraft_engine::build_info::VERSION)
+                    })
+                })
                 .flatten(),
             #[cfg(not(target_arch = "wasm32"))]
             result_dialog: None,

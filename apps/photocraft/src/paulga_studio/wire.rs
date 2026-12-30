@@ -65,7 +65,10 @@ pub(super) fn tool_result(request_id: &str, tool: &str, outcome: Result<Value, S
             if text.len() <= MAX_MESSAGE_BYTES - HEADROOM_BYTES {
                 text
             } else {
-                failed(format!("RESULT_TOO_LARGE: the result is {:.1} MB; the limit is 50 MB. Ask for less (a smaller page or picture)", text.len() as f64 / 1048576.0))
+                failed(format!(
+                    "RESULT_TOO_LARGE: the result is {:.1} MB; the limit is 50 MB. Ask for less (a smaller page or picture)",
+                    text.len() as f64 / 1048576.0
+                ))
             }
         }
     }

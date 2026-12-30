@@ -57,18 +57,13 @@ pub fn export_selected_mesh(app: &mut PhotocraftApp, p: &Value) -> Result<Value,
             }
         }
     }
-    let doc_name = state
-        .path
-        .as_deref()
-        .and_then(|path| Path::new(path).file_name())
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "Untitled.psd".into());
+    let doc_name =
+        state.path.as_deref().and_then(|path| Path::new(path).file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "Untitled.psd".into());
     let bounds = document.bounds();
     // A pixel selection sends what it encloses (its bounding box), in its place on the canvas;
     // no selection, or `"scope": "all"`, sends the whole canvas.
     let whole = p.get("scope").and_then(Value::as_str) == Some("all") || !wanted.is_empty();
-    let area = if whole { None } else { document.selection.as_ref().map(|s| s.content_bounds().intersect(&bounds)) }
-        .filter(|r| !r.is_empty() && *r != bounds);
+    let area = if whole { None } else { document.selection.as_ref().map(|s| s.content_bounds().intersect(&bounds)) }.filter(|r| !r.is_empty() && *r != bounds);
     let source = area.unwrap_or(bounds);
     let dpi = f64::from(document.resolution_dpi).max(72.0);
     let mm = |px: i64| (px as f64 / dpi) * 25.4;
@@ -262,7 +257,8 @@ pub fn import_mesh_bundle(app: &mut PhotocraftApp, p: &Value) -> Result<Value, S
 
     for bundle in &bundles {
         // Points, texts, hatches and block instances have no picture here.
-        let kinds = ["points", "texts", "hatches", "instances"].iter().filter_map(|key| bundle.get(*key).and_then(Value::as_array)).map(Vec::len).sum::<usize>();
+        let kinds =
+            ["points", "texts", "hatches", "instances"].iter().filter_map(|key| bundle.get(*key).and_then(Value::as_array)).map(Vec::len).sum::<usize>();
         given += kinds;
         unsupported += kinds;
         if let Some(curves) = bundle.get("curves").and_then(Value::as_array) {
@@ -288,9 +284,7 @@ pub fn import_mesh_bundle(app: &mut PhotocraftApp, p: &Value) -> Result<Value, S
                     png_blobs.push((bytes, placement_region(mesh)?));
                     continue;
                 }
-                let (Some(verts_arr), Some(idx_arr)) =
-                    (mesh.get("vertices").and_then(Value::as_array), mesh_faces(mesh))
-                else {
+                let (Some(verts_arr), Some(idx_arr)) = (mesh.get("vertices").and_then(Value::as_array), mesh_faces(mesh)) else {
                     empty += 1;
                     continue;
                 };
@@ -320,7 +314,8 @@ pub fn import_mesh_bundle(app: &mut PhotocraftApp, p: &Value) -> Result<Value, S
     }
     // A picture that comes back where it was captured covers that region again, in the place's
     // own undo step; any other lands as Place puts it.
-    let places = png_blobs.iter().map(|(png, region)| region.map_or_else(|| Ok(json!({})), |region| place_over(png, region))).collect::<Result<Vec<Value>, String>>()?;
+    let places =
+        png_blobs.iter().map(|(png, region)| region.map_or_else(|| Ok(json!({})), |region| place_over(png, region))).collect::<Result<Vec<Value>, String>>()?;
 
     let mut imported_count = 0usize;
 
@@ -358,30 +353,19 @@ pub fn import_mesh_bundle(app: &mut PhotocraftApp, p: &Value) -> Result<Value, S
             let _ = write!(svg, r##"<path d="{d}" fill="none" stroke="#111111" stroke-width="{stroke:.2}"/>"##);
         }
         svg.push_str("</svg>");
-        photocraft_engine::file_cmds::place_bytes(
-            &mut app.session,
-            "studio-import.svg",
-            svg.into_bytes(),
-            None,
-            &json!({ "smartObject": true }),
-        )
-        .map_err(|e| e.to_string())?;
+        photocraft_engine::file_cmds::place_bytes(&mut app.session, "studio-import.svg", svg.into_bytes(), None, &json!({ "smartObject": true }))
+            .map_err(|e| e.to_string())?;
         imported_count += drawn;
     }
 
     for (idx, ((png, _), place)) in png_blobs.into_iter().zip(places).enumerate() {
-        photocraft_engine::file_cmds::place_bytes(
-            &mut app.session,
-            &format!("studio-import-{idx}.png"),
-            png,
-            None,
-            &place,
-        )
-        .map_err(|e| e.to_string())?;
+        photocraft_engine::file_cmds::place_bytes(&mut app.session, &format!("studio-import-{idx}.png"), png, None, &place).map_err(|e| e.to_string())?;
         imported_count += 1;
     }
 
-    let by = |list: &[(&str, usize)]| list.iter().filter(|(_, n)| *n > 0).map(|(reason, n)| (reason.to_string(), json!(n))).collect::<serde_json::Map<String, Value>>();
+    let by = |list: &[(&str, usize)]| {
+        list.iter().filter(|(_, n)| *n > 0).map(|(reason, n)| (reason.to_string(), json!(n))).collect::<serde_json::Map<String, Value>>()
+    };
     Ok(json!({
         "sourceCount": given,
         "importedCount": imported_count,

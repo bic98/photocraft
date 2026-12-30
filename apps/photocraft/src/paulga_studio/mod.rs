@@ -193,7 +193,8 @@ fn serve(ctx: &egui::Context, link: &Link, tx: &SyncSender<ControlRequest>, root
     let mut request = format!("ws://127.0.0.1:{}", bridge.port).into_client_request()?;
     request.headers_mut().insert("x-paulga-session", bridge.token.parse()?);
     let config = tungstenite::protocol::WebSocketConfig::default().max_message_size(Some(MAX_REQUEST_BYTES)).max_frame_size(Some(MAX_REQUEST_BYTES));
-    let (mut socket, _) = tungstenite::client::client_with_config(request, stream, Some(config)).map_err(|error| format!("PAULGA Studio did not accept the connection ({error})"))?;
+    let (mut socket, _) = tungstenite::client::client_with_config(request, stream, Some(config))
+        .map_err(|error| format!("PAULGA Studio did not accept the connection ({error})"))?;
     socket.get_ref().set_read_timeout(Some(POLL))?;
 
     let (mut signed_in, mut told): (bool, Option<Document>) = (false, None);
@@ -311,7 +312,9 @@ fn execute(
                 "TIMEOUT_MAY_HAVE_RUN: PAULGA Photo did not finish {tool} within {} s; it may still change the document, so read it before sending again",
                 wait.as_secs()
             )),
-            Err(RecvTimeoutError::Disconnected) => Err(format!("NOT_ANSWERED: PAULGA Photo is closing and did not answer {tool}; read the document before sending again")),
+            Err(RecvTimeoutError::Disconnected) => {
+                Err(format!("NOT_ANSWERED: PAULGA Photo is closing and did not answer {tool}; read the document before sending again"))
+            }
         }
     };
     link.ran(tool);
@@ -394,7 +397,9 @@ mod tests {
         });
         let photo = {
             let (link, root) = (link.clone(), root.clone());
-            std::thread::spawn(move || serve(&egui::Context::default(), &link, &tx, &root, &found).map(|end| matches!(end, End::Off)).map_err(|e| e.to_string()))
+            std::thread::spawn(move || {
+                serve(&egui::Context::default(), &link, &tx, &root, &found).map(|end| matches!(end, End::Off)).map_err(|e| e.to_string())
+            })
         };
         let mut studio = accept(&listener);
         say(&mut studio, "auth:required", json!({}));
@@ -410,7 +415,11 @@ mod tests {
         say(&mut studio, "ping", json!({}));
         assert_eq!(hear(&mut studio).0, "pong");
 
-        say(&mut studio, "cad:execute-tool", json!({ "toolName": "get-context", "requestId": "r-1", "parameters": { "a": 1 }, "expectedRuntimeDocumentId": "doc:7" }));
+        say(
+            &mut studio,
+            "cad:execute-tool",
+            json!({ "toolName": "get-context", "requestId": "r-1", "parameters": { "a": 1 }, "expectedRuntimeDocumentId": "doc:7" }),
+        );
         assert_eq!(hear(&mut studio), ("cad:tool-started".to_string(), json!({ "requestId": "r-1", "toolName": "get-context" })));
         let (kind, result) = hear(&mut studio);
         assert_eq!(kind, "cad:tool-result");
@@ -421,7 +430,11 @@ mod tests {
         // A script's authorization reaches the app with this request's id and this connection's
         // (the `sessionId` of Studio's auth:success), which the grant's targetClientId must name.
         let grant = json!({ "enabled": true, "requestId": "r-s", "targetClientId": "client-7", "runtimeDocumentId": "d", "expiresAtUnixMs": 1 });
-        say(&mut studio, "cad:execute-tool", json!({ "toolName": "execute-script", "requestId": "r-s", "parameters": { "code": "1" }, "scriptAuthorization": grant }));
+        say(
+            &mut studio,
+            "cad:execute-tool",
+            json!({ "toolName": "execute-script", "requestId": "r-s", "parameters": { "code": "1" }, "scriptAuthorization": grant }),
+        );
         assert_eq!(hear(&mut studio).0, "cad:tool-started");
         let asked = hear(&mut studio).1["result"]["asked"].clone();
         assert_eq!((asked["requestId"].clone(), asked["clientId"].clone(), asked["scriptAuthorization"].clone()), (json!("r-s"), json!("client-7"), grant));

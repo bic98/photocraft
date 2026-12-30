@@ -98,7 +98,12 @@ pub(super) fn studio_without_listener(root: &Path) -> bool {
 
 /// The freshest live offer under `root` (`%APPDATA%`), skipping the Studio runs in `excluded`.
 pub(super) fn find(root: &Path, excluded: &[String]) -> Option<Bridge> {
-    files(root).iter().filter_map(|path| read(path)).filter_map(|info| parse(&info)).filter(|bridge| !excluded.contains(&bridge.instance)).max_by(|a, b| a.updated.cmp(&b.updated))
+    files(root)
+        .iter()
+        .filter_map(|path| read(path))
+        .filter_map(|info| parse(&info))
+        .filter(|bridge| !excluded.contains(&bridge.instance))
+        .max_by(|a, b| a.updated.cmp(&b.updated))
 }
 
 /// The process ids of the Studios under `root` that have not marked themselves as exited, the one
@@ -152,7 +157,11 @@ mod tests {
         assert_eq!(change(|i| i["status"]["paulga-photo"]["endpoint"] = json!("ws://127.0.0.1:0")), None);
         assert_eq!(change(|i| i["sessionToken"] = json!("")), None);
         assert_eq!(change(|i| i["desktopPid"] = json!(0)), None);
-        assert_eq!(change(|i| i["status"] = json!({ "blender": { "listening": true, "endpoint": "ws://127.0.0.1:38350" } })), None, "another program's port is never tried");
+        assert_eq!(
+            change(|i| i["status"] = json!({ "blender": { "listening": true, "endpoint": "ws://127.0.0.1:38350" } })),
+            None,
+            "another program's port is never tried"
+        );
     }
 
     #[test]

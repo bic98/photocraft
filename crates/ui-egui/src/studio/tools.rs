@@ -61,13 +61,23 @@ pub const TOOLS: &[Tool] = &[
         "list-commands",
         "system",
         "PAULGA Photo's command catalog for `run-command`: id, label and the JSON parameters each takes.",
-        &[("filter", "string", "Only commands whose id, label or keywords contain this text."), ("limit", "integer", "Most commands returned (default 60, at most 5000).")],
+        &[
+            ("filter", "string", "Only commands whose id, label or keywords contain this text."),
+            ("limit", "integer", "Most commands returned (default 60, at most 5000)."),
+        ],
     ),
     read(
         "capture-view",
         "view",
         "A PNG of the document: the part the window shows, the whole document, or what is selected alone.",
-        &[("mode", "string", "`current` (default), `whole`, or `selection`: the area a pixel selection encloses, else the selected layers alone, cropped to their pixels."), ("longEdgePx", "integer", "Long edge in pixels, 256 to 8192 (default 2560). The picture is never larger than the document.")],
+        &[
+            (
+                "mode",
+                "string",
+                "`current` (default), `whole`, or `selection`: the area a pixel selection encloses, else the selected layers alone, cropped to their pixels.",
+            ),
+            ("longEdgePx", "integer", "Long edge in pixels, 256 to 8192 (default 2560). The picture is never larger than the document."),
+        ],
     ),
     change(
         "new-document",
@@ -94,10 +104,7 @@ pub const TOOLS: &[Tool] = &[
         "document",
         "medium",
         "Save or export the active document to a file path (.pcraft, .png, .jpg, .webp, .psd, .pdf, etc.).",
-        &[
-            ("path", "string", "Destination file path (optional when saving an already-saved document)."),
-            ("quality", "number", "JPEG quality, 0 to 12."),
-        ],
+        &[("path", "string", "Destination file path (optional when saving an already-saved document)."), ("quality", "number", "JPEG quality, 0 to 12.")],
     ),
     change(
         "place-image",
@@ -193,10 +200,7 @@ pub const TOOLS: &[Tool] = &[
         "object",
         "medium",
         "Apply any PAULGA Photo filter command (e.g. `filter.blur.gaussianBlur`, `filter.sharpen.unsharpMask`).",
-        &[
-            ("filter", "string", "Filter command id (with or without `filter.` prefix)."),
-            ("params", "object", "Filter parameters."),
-        ],
+        &[("filter", "string", "Filter command id (with or without `filter.` prefix)."), ("params", "object", "Filter parameters.")],
     ),
     change(
         "apply-adjustment",
@@ -493,9 +497,7 @@ fn layer_visibility(app: &mut PhotocraftApp, p: &Value) -> Result<Value, String>
     let document = inspect(app).ok_or("NO_DOCUMENT: no document is open in PAULGA Photo")?;
     let layers: Vec<(u64, String, bool)> = layers_of(&document)
         .into_iter()
-        .filter_map(|(layer, ..)| {
-            Some((layer.get("id")?.as_u64()?, layer.get("name")?.as_str()?.to_string(), layer.get("visible") == Some(&json!(true))))
-        })
+        .filter_map(|(layer, ..)| Some((layer.get("id")?.as_u64()?, layer.get("name")?.as_str()?.to_string(), layer.get("visible") == Some(&json!(true)))))
         .collect();
     let mut wanted: Vec<(u64, bool)> = Vec::new();
     if p.get("showAll").and_then(Value::as_bool) == Some(true) {
@@ -551,7 +553,21 @@ fn context(app: &mut PhotocraftApp) -> Value {
     if let Some(document) = inspect(app) {
         let layers = layers_of(&document);
         let mut shown = Map::new();
-        for key in ["name", "path", "width", "height", "mode", "depth", "resolution", "revision", "canUndo", "canRedo", "hasSelection", "selectionBounds", "activeLayer"] {
+        for key in [
+            "name",
+            "path",
+            "width",
+            "height",
+            "mode",
+            "depth",
+            "resolution",
+            "revision",
+            "canUndo",
+            "canRedo",
+            "hasSelection",
+            "selectionBounds",
+            "activeLayer",
+        ] {
             shown.insert(key.into(), document.get(key).cloned().unwrap_or(Value::Null));
         }
         shown.insert("units".into(), json!("pixels"));
@@ -569,7 +585,9 @@ fn selection(app: &mut PhotocraftApp) -> Value {
     let selected: Vec<Value> = layers_of(&document)
         .into_iter()
         .filter(|(layer, ..)| layer["selected"] == true)
-        .map(|(layer, ..)| json!({ "id": layer["id"], "bucketId": bucket_id(layer), "name": layer["name"], "kind": layer["kind"], "visible": layer["visible"] }))
+        .map(
+            |(layer, ..)| json!({ "id": layer["id"], "bucketId": bucket_id(layer), "name": layer["name"], "kind": layer["kind"], "visible": layer["visible"] }),
+        )
         .collect();
     let ids: Vec<Value> = selected.iter().map(|layer| layer["bucketId"].clone()).collect();
     json!({
@@ -592,11 +610,8 @@ fn buckets(app: &mut PhotocraftApp) -> Value {
         .into_iter()
         .enumerate()
         .map(|(index, (layer, parent, depth))| {
-            let thumbnail = thumbs
-                .as_ref()
-                .filter(|_| index < THUMBNAIL_LAYERS)
-                .zip(layer["id"].as_u64())
-                .and_then(|(thumbs, id)| layer_thumbnail(thumbs, id, contents));
+            let thumbnail =
+                thumbs.as_ref().filter(|_| index < THUMBNAIL_LAYERS).zip(layer["id"].as_u64()).and_then(|(thumbs, id)| layer_thumbnail(thumbs, id, contents));
             json!({
                 "id": bucket_id(layer),
                 "name": layer["name"],
@@ -620,11 +635,7 @@ const THUMBNAIL_LAYERS: usize = 200;
 /// A layer's picture as the Layers panel draws it, as a small PNG data URL for Studio's layer list
 /// (a 16-point cell at twice the pixels); none for a layer the panel draws no picture for (a
 /// group, an adjustment, text).
-fn layer_thumbnail(
-    thumbs: &crate::panels::layers_tree::PhotoThumbs<'_>,
-    id: u64,
-    contents: craft::layers::ui::thumbs::ThumbContents,
-) -> Option<String> {
+fn layer_thumbnail(thumbs: &crate::panels::layers_tree::PhotoThumbs<'_>, id: u64, contents: craft::layers::ui::thumbs::ThumbContents) -> Option<String> {
     use craft::layers::ui::thumbs::LayerThumb;
     use craft::ui::primitives::{ThumbRender, ThumbRequest, ThumbSource};
     let key = LayerThumb::pixels(photocraft_doc::LayerId(id), contents);
@@ -723,7 +734,10 @@ fn selected_part(state: &photocraft_engine::DocState) -> Result<(std::sync::Arc<
         return Err("NOTHING_SELECTED: nothing is selected in PAULGA Photo".into());
     }
     // A layer that may draw anywhere (a Background, a fill layer) covers the canvas.
-    let area = layers.iter().map(|layer| photocraft_compose::composite_bounds(layer, bounds).unwrap_or(bounds).intersect(&bounds)).fold(photocraft_geom::Rect::EMPTY, |a, b| a.union(&b));
+    let area = layers
+        .iter()
+        .map(|layer| photocraft_compose::composite_bounds(layer, bounds).unwrap_or(bounds).intersect(&bounds))
+        .fold(photocraft_geom::Rect::EMPTY, |a, b| a.union(&b));
     if area.is_empty() {
         return Err("NOTHING_SELECTED: the selected layers in PAULGA Photo have nothing on the canvas".into());
     }
@@ -1004,13 +1018,25 @@ fn parse_script_steps(p: &Value) -> Result<Vec<(String, Value)>, String> {
     if let Some(steps) = p.get("steps").or_else(|| p.get("commands")).and_then(Value::as_array) {
         let mut out = Vec::with_capacity(steps.len());
         for (idx, step) in steps.iter().take(MAX_BATCH_STEPS).enumerate() {
-            let cmd = step.get("command").or_else(|| step.get("id")).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).ok_or_else(|| format!("step {idx} needs `command`"))?;
+            let cmd = step
+                .get("command")
+                .or_else(|| step.get("id"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| format!("step {idx} needs `command`"))?;
             let params = step.get("params").filter(|v| v.is_object()).cloned().unwrap_or_else(|| json!({}));
             out.push((cmd.to_string(), params));
         }
         return Ok(out);
     }
-    let code = p.get("code").or_else(|| p.get("script")).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).ok_or("execute-script needs `code` or `steps`")?;
+    let code = p
+        .get("code")
+        .or_else(|| p.get("script"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or("execute-script needs `code` or `steps`")?;
     if code.chars().count() > MAX_SCRIPT_CHARS {
         return Err(format!("SCRIPT_TOO_LONG: a script is at most {MAX_SCRIPT_CHARS} characters"));
     }
@@ -1031,11 +1057,8 @@ fn parse_script_steps(p: &Value) -> Result<Vec<(String, Value)>, String> {
             Some((c, r)) => (c.trim(), r.trim()),
             None => (line, ""),
         };
-        let params = if rest.is_empty() {
-            json!({})
-        } else {
-            serde_json::from_str::<Value>(rest).map_err(|e| format!("SCRIPT_PARSE_ERROR line {}: {e}", idx + 1))?
-        };
+        let params =
+            if rest.is_empty() { json!({}) } else { serde_json::from_str::<Value>(rest).map_err(|e| format!("SCRIPT_PARSE_ERROR line {}: {e}", idx + 1))? };
         if !params.is_object() {
             return Err(format!("SCRIPT_PARSE_ERROR line {}: params must be a JSON object", idx + 1));
         }
@@ -1131,9 +1154,8 @@ mod tests {
         app.services.import = Some(Box::new(|name, bytes, opts| {
             photocraft_io::import_with_options(name, bytes, opts).map(|r| (r.document, r.warnings)).map_err(|e| e.to_string())
         }));
-        app.services.export = Some(Box::new(|doc, path, _| {
-            photocraft_io::export(doc, path, &Default::default()).map(|r| (r.bytes, r.warnings)).map_err(|e| e.to_string())
-        }));
+        app.services.export =
+            Some(Box::new(|doc, path, _| photocraft_io::export(doc, path, &Default::default()).map(|r| (r.bytes, r.warnings)).map_err(|e| e.to_string())));
         app.services.write = Some(Box::new(|path, bytes| std::fs::write(path, bytes).map_err(|e| e.to_string())));
         app.services.file_stamp = Some(Box::new(|path| {
             let meta = std::fs::metadata(path).ok()?;
@@ -1174,7 +1196,10 @@ mod tests {
         assert_eq!(layer_count(&mut app), before + 1);
         assert_eq!(tool(&mut app, "undo", json!({})).unwrap()["undone"], 1);
         assert_eq!(layer_count(&mut app), before);
-        assert!(tool(&mut app, "run-command", json!({ "command": "help.about" })).unwrap_err().starts_with("COMMAND_UNKNOWN"), "a window command may open a dialog");
+        assert!(
+            tool(&mut app, "run-command", json!({ "command": "help.about" })).unwrap_err().starts_with("COMMAND_UNKNOWN"),
+            "a window command may open a dialog"
+        );
     }
 
     /// Every parameter the short tools advertise reaches a command that takes it: the engine refuses a name or a range
@@ -1201,7 +1226,12 @@ mod tests {
         assert!(tool(app, "create-layer", json!({ "kind": "vector" })).unwrap_err().contains("`kind`"));
 
         // A layer by its name, its bucket id and its number.
-        tool(app, "set-layer-props", json!({ "layer": "red", "name": "Tint", "visible": false, "opacity": 80, "fill": 60, "blend": "Normal", "locked": false })).unwrap();
+        tool(
+            app,
+            "set-layer-props",
+            json!({ "layer": "red", "name": "Tint", "visible": false, "opacity": 80, "fill": 60, "blend": "Normal", "locked": false }),
+        )
+        .unwrap();
         let tint = layer(app, "Tint");
         near(&tint["opacity"], 0.8);
         assert_eq!(tint["visible"], false);
@@ -1540,7 +1570,8 @@ mod tests {
         let shot = tool(&mut app, "capture-view", json!({ "mode": "selection" })).unwrap();
         app.run("select.deselect", json!({})).unwrap();
         let bundle = |placement: Option<Value>| {
-            let mut mesh = json!({ "id": "mesh_render_image", "material": { "textureDataUrl": format!("data:image/png;base64,{}", shot["image"].as_str().unwrap()) } });
+            let mut mesh =
+                json!({ "id": "mesh_render_image", "material": { "textureDataUrl": format!("data:image/png;base64,{}", shot["image"].as_str().unwrap()) } });
             if let Some(placement) = placement {
                 mesh["placement"] = placement;
             }
